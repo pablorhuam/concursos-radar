@@ -24,13 +24,12 @@ describe.each(["preview", "prod"] as const)("site stack (%s)", (stage) => {
     });
   });
 
-  it("runs the Lambda on arm64 Node 22, 256 MB, reserved concurrency 1, async failures to an SQS destination", () => {
+  it("runs the Lambda on arm64 Node 22, 256 MB, async failures to an SQS destination", () => {
     t.hasResourceProperties("AWS::Lambda::Function", {
       FunctionName: `concursos-radar-${stage}-pipeline`,
       Architectures: ["arm64"],
       Runtime: "nodejs22.x",
       MemorySize: 256,
-      ReservedConcurrentExecutions: 1,
     });
     t.resourceCountIs("AWS::Lambda::EventInvokeConfig", 1);
     t.hasResourceProperties("AWS::Lambda::EventInvokeConfig", { DestinationConfig: { OnFailure: { Destination: Match.anyValue() } } });
@@ -169,10 +168,28 @@ describe("stage differences and options", () => {
     preview.resourceCountIs("AWS::Budgets::Budget", 0);
   });
 
-  it("reserved concurrency can be omitted when the account quota is too low", () => {
-    const t = siteTemplate("preview", { reservedConcurrency: -1 });
-    const fn = Object.values(t.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === "concursos-radar-preview-pipeline");
-    expect(fn?.Properties.ReservedConcurrentExecutions).toBeUndefined();
+  it("does not reserve Lambda concurrency by default (accounts with quota 10 reject any reservation)", () => {
+    for (const stage of ["preview", "prod"] as const) {
+      const t = siteTemplate(stage);
+      const fn = Object.values(t.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === `concursos-radar-${stage}-pipeline`);
+      expect(fn).toBeDefined();
+      expect(fn?.Properties.ReservedConcurrentExecutions).toBeUndefined();
+    }
+  });
+
+  it("reserves concurrency only when reservedConcurrency is a positive number", () => {
+    const pick = (t: ReturnType<typeof siteTemplate>) =>
+      Object.values(t.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === "concursos-radar-preview-pipeline");
+    expect(pick(siteTemplate("preview", { reservedConcurrency: 1 }))?.Properties.ReservedConcurrentExecutions).toBe(1);
+    expect(pick(siteTemplate("preview", { reservedConcurrency: 0 }))?.Properties.ReservedConcurrentExecutions).toBeUndefined();
+    expect(pick(siteTemplate("preview", { reservedConcurrency: -1 }))?.Properties.ReservedConcurrentExecutions).toBeUndefined();
+  });
+
+  it("lets the pipeline Lambda write and delete the lock item in the items table (PutItem and DeleteItem)", () => {
+    const t = siteTemplate("preview");
+    const policies = JSON.stringify(Object.values(t.findResources("AWS::IAM::Policy")));
+    expect(policies).toContain("dynamodb:PutItem");
+    expect(policies).toContain("dynamodb:DeleteItem");
   });
 
   it("prod retains data resources, preview destroys them", () => {

@@ -4,7 +4,7 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { SSMClient } from "@aws-sdk/client-ssm";
 import { createDouCollector, HttpDouSource } from "../collectors/dou.js";
 import type { Collector } from "../collectors/types.js";
-import { DynamoItemStore, S3ObjectStore, SsmSecretReader } from "./aws.js";
+import { DynamoItemStore, DynamoRunLock, S3ObjectStore, SsmSecretReader } from "./aws.js";
 import { dispatchHeadlessWorkflow } from "./dispatch.js";
 import { runPipeline, type PipelineEvent, type PipelineSummary } from "./handler.js";
 
@@ -32,7 +32,9 @@ function parseEvent(raw: unknown): PipelineEvent {
 export async function handler(raw: unknown): Promise<PipelineSummary> {
   const event = parseEvent(raw);
   const objects = new S3ObjectStore(new S3Client({}), required("SITE_BUCKET"));
-  const items = new DynamoItemStore(DynamoDBDocumentClient.from(new DynamoDBClient({})), required("ITEMS_TABLE"));
+  const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+  const items = new DynamoItemStore(doc, required("ITEMS_TABLE"));
+  const lock = new DynamoRunLock(doc, required("ITEMS_TABLE"));
   const collectors: Collector[] = [];
   const template = process.env["DOU_URL_TEMPLATE"];
   if (template) {
@@ -52,6 +54,7 @@ export async function handler(raw: unknown): Promise<PipelineSummary> {
   const summary = await runPipeline(event, {
     objects,
     items,
+    lock,
     collectors,
     ...(dispatch ? { dispatch } : {}),
     log: (message, fields) => console.log(JSON.stringify({ message, ...fields })),

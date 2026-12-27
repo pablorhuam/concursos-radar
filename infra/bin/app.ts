@@ -23,7 +23,7 @@ for (const stage of ["preview", "prod"] as const satisfies readonly Stage[]) {
     webAssetPath,
     ...(alertEmail ? { alertEmail } : {}),
     ...(douUrlTemplate ? { douUrlTemplate } : {}),
-    ...(reserved ? { reservedConcurrency: Number(reserved) } : {}),
+    ...(reserved && Number(reserved) > 0 ? { reservedConcurrency: Number(reserved) } : {}),
     ...(ctx(`headlessDispatch.${stage}`) ? { headlessDispatch: ctx(`headlessDispatch.${stage}`) === "true" } : {}),
   });
 }

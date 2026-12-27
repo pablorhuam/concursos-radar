@@ -34,3 +34,11 @@ export interface SecretReader {
   /** Returns the decrypted value, or null when the parameter does not exist. */
   getSecret(name: string): Promise<string | null>;
 }
+
+/** Lightweight mutual exclusion between pipeline runs (DynamoDB conditional item with TTL). */
+export interface RunLock {
+  /** True when this caller now holds the lock; false when another run holds it and it has not expired. */
+  acquire(owner: string, ttlSeconds: number, nowMs: number): Promise<boolean>;
+  /** Releases only a lock still held by this owner. Never throws on "not held". */
+  release(owner: string): Promise<void>;
+}

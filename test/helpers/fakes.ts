@@ -1,5 +1,5 @@
 import type { Edital } from "../../src/core/types.js";
-import type { ItemStore, ObjectStore, PutOptions, StoredItem, UpsertResult } from "../../src/pipeline/ports.js";
+import type { ItemStore, ObjectStore, PutOptions, RunLock, StoredItem, UpsertResult } from "../../src/pipeline/ports.js";
 
 export interface PutRecord {
   key: string;
@@ -73,5 +73,27 @@ export class MemoryItemStore implements ItemStore {
     if (!cur || cur.hash !== expectedHash) return "conflict";
     this.rows.set(edital.id, { edital, hash });
     return "updated";
+  }
+}
+
+/** In-memory lock with the same semantics as DynamoRunLock (expiry checked on acquire, owner-checked release). */
+export class MemoryRunLock implements RunLock {
+  holder: { owner: string; expiresAtS: number } | null = null;
+  acquires = 0;
+  releases = 0;
+
+  async acquire(owner: string, ttlSeconds: number, nowMs: number): Promise<boolean> {
+    const nowS = Math.floor(nowMs / 1000);
+    if (this.holder && this.holder.expiresAtS >= nowS) return false;
+    this.holder = { owner, expiresAtS: nowS + ttlSeconds };
+    this.acquires += 1;
+    return true;
+  }
+
+  async release(owner: string): Promise<void> {
+    if (this.holder?.owner === owner) {
+      this.holder = null;
+      this.releases += 1;
+    }
   }
 }

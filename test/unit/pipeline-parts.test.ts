@@ -1,6 +1,6 @@
 import { CopyObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, PutCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
+import { DeleteCommand, DynamoDBDocumentClient, PutCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import { GetParameterCommand, ParameterNotFound, SSMClient } from "@aws-sdk/client-ssm";
 import { mockClient } from "aws-sdk-client-mock";
 import { describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import { SAMPLE_BANNER, buildSampleData } from "../../scripts/build-sample-data.
 import { ingestHeadlessOutput, parseClassifyOutput } from "../../src/collectors/headless.js";
 import { isAllowedUrl } from "../../src/core/allowlist.js";
 import { metaSchema } from "../../src/core/schema.js";
-import { DynamoItemStore, S3ObjectStore, SsmSecretReader } from "../../src/pipeline/aws.js";
+import { DynamoItemStore, DynamoRunLock, LOCK_ID, S3ObjectStore, SsmSecretReader } from "../../src/pipeline/aws.js";
 import { dispatchHeadlessWorkflow } from "../../src/pipeline/dispatch.js";
 import { withRetry } from "../../src/pipeline/retry.js";
 import { makeEdital } from "./helpers.js";
@@ -155,6 +155,35 @@ describe("AWS adapters (aws-sdk-client-mock)", () => {
     ddb.on(ScanCommand).resolves({ Items: [{ id: "abc", hash: "h", data: JSON.stringify(e) }, { id: "bad", hash: "h", data: "{not json" }, { id: "bad2", hash: "h", data: JSON.stringify({ id: "bad2" }) }] });
     const all = await store.loadAll();
     expect(all.map((s) => s.edital.id)).toEqual(["abc"]);
+    ddb.restore();
+  });
+
+  it("DynamoDB lock: conditional acquire with expiry, owner-checked release, conflict means held, loadAll ignores the lock row", async () => {
+    const ddb = mockClient(DynamoDBDocumentClient);
+    const lock = new DynamoRunLock(DynamoDBDocumentClient.from(new DynamoDBClient({})), "tbl");
+    ddb.on(PutCommand).resolves({});
+    expect(await lock.acquire("run-1", 360, 1_000_000_000)).toBe(true);
+    const put = ddb.commandCalls(PutCommand)[0]?.args[0].input;
+    expect(put?.ConditionExpression).toBe("attribute_not_exists(id) OR expiresAt < :now");
+    expect(put?.ExpressionAttributeValues).toEqual({ ":now": 1_000_000 });
+    expect(put?.Item).toMatchObject({ id: LOCK_ID, owner: "run-1", expiresAt: 1_000_360 });
+    expect(put?.Item?.["ttl"]).toBeGreaterThan(1_000_360);
+
+    ddb.on(PutCommand).rejects(new ConditionalCheckFailedException({ message: "x", $metadata: {} }));
+    expect(await lock.acquire("run-2", 360, 1_000_000_000)).toBe(false);
+    ddb.on(PutCommand).rejects(new Error("throttled"));
+    await expect(lock.acquire("run-2", 360, 1_000_000_000)).rejects.toThrow("throttled");
+
+    ddb.on(DeleteCommand).resolves({});
+    await lock.release("run-1");
+    const del = ddb.commandCalls(DeleteCommand)[0]?.args[0].input;
+    expect(del).toMatchObject({ Key: { id: LOCK_ID }, ConditionExpression: "#o = :owner", ExpressionAttributeValues: { ":owner": "run-1" } });
+    ddb.on(DeleteCommand).rejects(new ConditionalCheckFailedException({ message: "x", $metadata: {} }));
+    await expect(lock.release("run-1")).resolves.toBeUndefined();
+
+    const store = new DynamoItemStore(DynamoDBDocumentClient.from(new DynamoDBClient({})), "tbl");
+    ddb.on(ScanCommand).resolves({ Items: [{ id: LOCK_ID, owner: "run-1", expiresAt: 1 }] });
+    expect(await store.loadAll()).toEqual([]);
     ddb.restore();
   });
 

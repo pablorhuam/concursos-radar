@@ -43,7 +43,11 @@ export interface SiteStackProps extends StackProps {
   headlessDispatch?: boolean;
   /** Optional authorized DOU endpoint, must contain {day}. Off by default (robots.txt disallows the public site). */
   douUrlTemplate?: string;
-  /** Reserved concurrency of the pipeline Lambda. Default 1; use -1 to omit when the account quota is too low. */
+  /**
+   * Reserved concurrency of the pipeline Lambda. Off by default: accounts with the default quota of 10 cannot
+   * reserve any (the unreserved pool must stay at 10 or more). Overlapping runs are prevented by a DynamoDB lock.
+   * Only a positive number sets it.
+   */
   reservedConcurrency?: number;
 }
 
@@ -175,7 +179,9 @@ export class SiteStack extends Stack {
       memorySize: 256,
       timeout: Duration.minutes(5),
       logGroup,
-      ...(props.reservedConcurrency === -1 ? {} : { reservedConcurrentExecutions: props.reservedConcurrency ?? 1 }),
+      ...(props.reservedConcurrency !== undefined && props.reservedConcurrency > 0
+        ? { reservedConcurrentExecutions: props.reservedConcurrency }
+        : {}),
       onFailure: new destinations.SqsDestination(failureDlq),
       retryAttempts: 1,
       bundling: { minify: true, sourceMap: false, target: "node22" },

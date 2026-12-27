@@ -5,7 +5,7 @@ import { editalId } from "../../src/core/dedupe.js";
 import { editalSchema, metaSchema } from "../../src/core/schema.js";
 import type { Edital } from "../../src/core/types.js";
 import { EDITAIS_KEY, META_KEY, parseServed, runPipeline, type PipelineDeps } from "../../src/pipeline/handler.js";
-import { MemoryItemStore, MemoryObjectStore } from "../helpers/fakes.js";
+import { MemoryItemStore, MemoryObjectStore, MemoryRunLock } from "../helpers/fakes.js";
 import { makeEdital } from "../unit/helpers.js";
 
 const NOW = new Date("2025-06-15T15:00:00Z");
@@ -281,5 +281,78 @@ describe("preview sample data survives runs with no data", () => {
     expect(summary.published).toBe(true);
     expect(meta(objects).sample).toBe(false);
     expect(meta(objects).banner).toBeUndefined();
+  });
+});
+
+describe("pipeline lock (replaces reserved concurrency)", () => {
+  it("acquires at start and releases at the end of a run", async () => {
+    const lock = new MemoryRunLock();
+    const { objects, deps } = setup([source("dou", () => [mk()])], { lock });
+    const summary = await runPipeline({ mode: "collect" }, deps());
+    expect(summary.published).toBe(true);
+    expect(lock.acquires).toBe(1);
+    expect(lock.releases).toBe(1);
+    expect(lock.holder).toBeNull();
+    expect(served(objects)).toHaveLength(1);
+  });
+
+  it("a second run that starts while the lock is held exits cleanly and touches no data", async () => {
+    const lock = new MemoryRunLock();
+    await lock.acquire("other-run", 360, NOW.getTime());
+    const dou = source("dou", () => [mk()]);
+    const logs: string[] = [];
+    const { objects, items, deps } = setup([dou], { lock, log: (m) => logs.push(m) });
+
+    const summary = await runPipeline({ mode: "collect" }, deps());
+
+    expect(summary).toMatchObject({ published: false, reason: "locked", total: 0 });
+    expect(dou.calls).toBe(0);
+    expect(objects.files.size).toBe(0);
+    expect(objects.puts).toHaveLength(0);
+    expect(items.rows.size).toBe(0);
+    expect(logs.some((m) => m.includes("lock held"))).toBe(true);
+    // The other run's lock is not released by the run that never got it.
+    expect(lock.holder?.owner).toBe("other-run");
+  });
+
+  it("an ingest run also exits cleanly when the lock is held and leaves the inbox for the next run", async () => {
+    const lock = new MemoryRunLock();
+    await lock.acquire("other-run", 360, NOW.getTime());
+    const { objects, deps } = setup([], { lock });
+    objects.seed("inbox/editais-1.json", "[]");
+    const summary = await runPipeline({ mode: "ingest" }, deps());
+    expect(summary.reason).toBe("locked");
+    expect(objects.files.has("inbox/editais-1.json")).toBe(true);
+  });
+
+  it("releases the lock in finally when the run throws", async () => {
+    const lock = new MemoryRunLock();
+    const { objects, deps } = setup([source("dou", () => [mk()])], { lock });
+    objects.failOn = (op, key) => op === "put" && key.startsWith("versions/");
+    await expect(runPipeline({ mode: "collect" }, deps())).rejects.toThrow(/injected put failure/);
+    expect(lock.holder).toBeNull();
+    expect(lock.releases).toBe(1);
+  });
+
+  it("an expired lock (crashed run) does not block the next run", async () => {
+    const lock = new MemoryRunLock();
+    await lock.acquire("crashed", 360, NOW.getTime() - 3600_000);
+    const { objects, deps } = setup([source("dou", () => [mk()])], { lock });
+    const summary = await runPipeline({ mode: "collect" }, deps());
+    expect(summary.published).toBe(true);
+    expect(served(objects)).toHaveLength(1);
+  });
+
+  it("two runs started together: exactly one executes, the other exits cleanly", async () => {
+    const lock = new MemoryRunLock();
+    const dou = source("dou", async () => {
+      await new Promise((r) => setTimeout(r, 10));
+      return [mk()];
+    });
+    const { objects, deps } = setup([dou], { lock });
+    const [a, b] = await Promise.all([runPipeline({ mode: "collect" }, deps()), runPipeline({ mode: "collect" }, deps())]);
+    expect([a.reason, b.reason].filter((r) => r === "locked")).toHaveLength(1);
+    expect(dou.calls).toBe(1);
+    expect(served(objects)).toHaveLength(1);
   });
 });

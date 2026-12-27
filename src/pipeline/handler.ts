@@ -9,7 +9,7 @@ import { buildMeta, decidePublish, type PublishDecision, type SourceResult } fro
 import { editalSchema, metaSchema } from "../core/schema.js";
 import type { Edital, Meta, SourceStatus } from "../core/types.js";
 import type { DispatchResult } from "./dispatch.js";
-import type { ItemStore, ObjectStore, PutOptions } from "./ports.js";
+import type { ItemStore, ObjectStore, PutOptions, RunLock } from "./ports.js";
 import { defaultSleep, withRetry } from "./retry.js";
 
 export const EDITAIS_KEY = "editais.json";
@@ -27,6 +27,10 @@ export type PipelineEvent = { mode: "collect" } | { mode: "ingest"; headlessErro
 export interface PipelineDeps {
   objects: ObjectStore;
   items: ItemStore;
+  /** Guards against overlapping runs. Absent means no lock (unit tests, local use). */
+  lock?: RunLock;
+  /** Identifies this run in the lock item. */
+  runId?: string;
   collectors: Collector[];
   /** Called in collect mode after the deterministic run; absent means headless is not configured. */
   dispatch?: () => Promise<DispatchResult>;
@@ -40,7 +44,7 @@ export interface PipelineDeps {
 export interface PipelineSummary {
   mode: PipelineEvent["mode"];
   published: boolean;
-  reason: PublishDecision["reason"];
+  reason: PublishDecision["reason"] | "locked";
   total: number;
   sources: Record<string, SourceStatus>;
   conflicts: number;
@@ -200,7 +204,31 @@ function applyClassification(editais: Edital[], files: { raw: string }[]): Edita
   });
 }
 
+/** Longer than the Lambda timeout (5 min), so a live run is never overtaken; a crashed run frees itself after this. */
+export const LOCK_TTL_SECONDS = 360;
+
+/**
+ * Runs the pipeline under a lock. When another run holds the lock, exits cleanly without touching
+ * any data (the scheduler retries nothing, the next run in 6 hours or the next ingest picks up).
+ */
 export async function runPipeline(event: PipelineEvent, deps: PipelineDeps): Promise<PipelineSummary> {
+  const log = deps.log ?? (() => undefined);
+  const lock = deps.lock;
+  if (!lock) return runUnlocked(event, deps);
+  const owner = deps.runId ?? `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const nowMs = (deps.now ?? (() => new Date()))().getTime();
+  if (!(await lock.acquire(owner, LOCK_TTL_SECONDS, nowMs))) {
+    log("lock held by another run, exiting without changes", { mode: event.mode });
+    return { mode: event.mode, published: false, reason: "locked", total: 0, sources: {}, conflicts: 0 };
+  }
+  try {
+    return await runUnlocked(event, deps);
+  } finally {
+    await lock.release(owner).catch((err: unknown) => log("lock release failed", { erro: errMessage(err) }));
+  }
+}
+
+async function runUnlocked(event: PipelineEvent, deps: PipelineDeps): Promise<PipelineSummary> {
   const now = (deps.now ?? (() => new Date()))();
   const log = deps.log ?? (() => undefined);
   const retry = {
