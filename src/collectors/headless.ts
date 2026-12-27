@@ -34,8 +34,17 @@ export function ingestHeadlessOutput(raw: string, now: Date): HeadlessIngest {
   return { ok: true, editais, rejected: parsed.rejected.length };
 }
 
+const VALID_CARREIRAS = new Set<string>(CARREIRA_IDS);
+
 function itemToEdital(item: HeadlessItem, now: Date): Edital {
-  const { edital } = classifyEdital({
+  // Rules run first on the cargo name. The model's carreiraId only fills cargos no rule matched,
+  // and only when it is in the closed list; anything else (unknown id, injection text) becomes "outras".
+  const hints = item.cargos.map((c) => c.carreiraId);
+  const cargosIn = item.cargos.map(({ carreiraId: _hint, ...rest }) => {
+    void _hint;
+    return rest;
+  });
+  const { edital: classified } = classifyEdital({
     id: "pending",
     fonte: HEADLESS_FONTE,
     urlOriginal: item.urlOriginal,
@@ -51,11 +60,21 @@ function itemToEdital(item: HeadlessItem, now: Date): Edital {
     ...(item.vagas !== undefined ? { vagas: item.vagas } : {}),
     ...(item.numeroEdital ? { numeroEdital: item.numeroEdital } : {}),
     ...(item.anoEdital !== undefined ? { anoEdital: item.anoEdital } : {}),
-    cargos: item.cargos,
+    cargos: cargosIn,
     carreiras: [],
     status: "aberto",
     coletadoEm: now.toISOString(),
   } as Parameters<typeof classifyEdital>[0]);
+  let usedHint = false;
+  const cargos = classified.cargos.map((c, i) => {
+    const hint = hints[i];
+    if (c.carreiraId !== "outras" || !hint || hint === "outras" || !VALID_CARREIRAS.has(hint)) return c;
+    usedHint = true;
+    return { ...c, carreiraId: hint as CarreiraId };
+  });
+  const edital: Edital = usedHint
+    ? { ...classified, cargos, carreiras: [...new Set(cargos.map((c) => c.carreiraId))], classificadoPor: "headless" }
+    : classified;
   return { ...edital, id: editalId(edital) };
 }
 

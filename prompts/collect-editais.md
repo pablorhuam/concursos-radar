@@ -14,6 +14,8 @@ Regras obrigatorias:
 
 Saida: responda SOMENTE com um objeto JSON, sem texto antes ou depois e sem cercas de codigo, neste formato:
 
-{"editais":[{"fonte":"web","urlOriginal":"https://...","orgao":"...","esfera":"federal|estadual|municipal","uf":"SP","municipio":"opcional","titulo":"...","banca":"opcional","publicadoEm":"yyyy-mm-dd","inscricoesAte":"yyyy-mm-dd","inscricoesDe":"yyyy-mm-dd","vagas":10,"numeroEdital":"01","anoEdital":2025,"cargos":[{"nome":"...","escolaridade":"Medio|Superior|Fundamental","remuneracao":5000.0}]}]}
+{"editais":[{"fonte":"web","urlOriginal":"https://...","orgao":"...","esfera":"federal|estadual|municipal","uf":"SP","municipio":"opcional","titulo":"...","banca":"opcional","publicadoEm":"yyyy-mm-dd","inscricoesAte":"yyyy-mm-dd","inscricoesDe":"yyyy-mm-dd","vagas":10,"numeroEdital":"01","anoEdital":2025,"cargos":[{"nome":"...","escolaridade":"Medio|Superior|Fundamental","remuneracao":5000.0,"carreiraId":"<id da lista fechada>"}]}]}
+
+Para cada cargo, escolha em `carreiraId` exatamente um id da lista fechada: administrativa, fiscal-tributaria, juridica, policial-seguranca, saude, educacao-magisterio, tecnologia-informacao, engenharia-arquitetura, controle-auditoria, bancaria, legislativa, militar-forcas-armadas, outras. Se nao houver correspondencia clara, use `outras`. O sistema revalida: regras por palavra-chave vem primeiro, e um id fora da lista vira `outras`.
 
 `uf` tem duas letras maiusculas. `esfera` e uma de federal, estadual, municipal. Datas no formato yyyy-mm-dd.

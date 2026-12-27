@@ -21,6 +21,8 @@ const cargoItem = z.object({
   nome: text(200),
   escolaridade: text(100),
   remuneracao: z.number().nonnegative().max(10_000_000).optional(),
+  /** Model suggestion from the closed taxonomy list. Untrusted: re-validated at ingest, never stored as is. */
+  carreiraId: z.string().max(100).optional(),
 });
 
 /** Unknown keys are stripped (zod default); every field is bounded. */
