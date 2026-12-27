@@ -36,6 +36,12 @@ describe("check-ingest-result (the ingest workflow step must fail on Lambda erro
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("locked");
   });
+  it("RED case: fails when every source failed (total-failure), even though the Lambda returned 200", () => {
+    const r = node("check-ingest-result.mjs", files({ StatusCode: 200 }, { published: false, reason: "total-failure", total: 0 }));
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("::error title=ingest failed::");
+    expect(r.stderr).toContain("total-failure");
+  });
   it("fails on a bad status code, missing or malformed files, and exits 2 on usage errors", () => {
     expect(node("check-ingest-result.mjs", files({ StatusCode: 500 }, { published: true })).status).toBe(1);
     expect(node("check-ingest-result.mjs", files("not json", "also not")).status).toBe(1);

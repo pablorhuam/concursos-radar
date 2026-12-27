@@ -30,6 +30,11 @@ else {
 }
 if (!result || typeof result !== "object") problems.push("function result is missing or not JSON");
 else if (result.reason === "locked") problems.push("the pipeline run was locked by another run: nothing was ingested, the inbox keeps the candidates for the next ingest");
+// Rule for PipelineSummary.reason (src/core/publish.ts, src/pipeline/handler.ts):
+//   failure:    "locked" (nothing ingested), "total-failure" (every source failed, nothing published)
+//   legitimate: "published", "partial" (some sources failed, the rest published), "no-valid-items"
+//               (kept the previous data by design; the per-source status is in meta)
+else if (result.reason === "total-failure") problems.push("every source failed (total-failure): nothing was published, the previous data was kept");
 else if (typeof result.errorMessage === "string") problems.push(`Lambda error: ${result.errorMessage.slice(0, 200)}`);
 
 if (problems.length > 0) {
