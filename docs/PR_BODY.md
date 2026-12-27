@@ -49,8 +49,8 @@ Rodadas em 2026-12-27 na branch `feat/mvp` (saídas completas nos findings de `.
 |---|---|
 | `npm run lint` | sem avisos |
 | `npm run typecheck` | sem erros |
-| `npm test` | 19 arquivos, 269 testes passaram |
-| `npm run test:e2e` | 51 passaram (Chromium real, desktop e iPhone) |
+| `npm test` | 20 arquivos, 297 testes passaram |
+| `npm run test:e2e` | 57 passaram (Chromium real, desktop e iPhone) |
 | `npm run synth` | stacks sintetizadas |
 | `npm run check:iac-rules` | 3 templates passaram |
 | `npm run scan:secrets` | arquivos limpos |

@@ -34,17 +34,22 @@ export class GithubStack extends Stack {
     const preview = names("preview");
     const prod = names("prod");
 
-    // Preview deploy role: branches and pull requests of this repository only.
+    // Preview deploy role: feat/* branches and pull requests of this repository only. Pull requests from forks
+    // get no OIDC token from GitHub, and the workflow also skips them.
     const previewRole = new iam.Role(this, "PreviewDeployRole", {
       roleName: `${PROJECT}-github-preview-deploy`,
-      assumedBy: trust([`repo:${REPOSITORY}:ref:refs/heads/*`, `repo:${REPOSITORY}:pull_request`]),
+      assumedBy: trust([`repo:${REPOSITORY}:ref:refs/heads/feat/*`, `repo:${REPOSITORY}:pull_request`]),
       maxSessionDuration: Duration.hours(1),
     });
     previewRole.addToPolicy(
       new iam.PolicyStatement({
-        // cdk deploy works through the bootstrap roles; they do the CloudFormation work.
+        // cdk deploy works through the bootstrap roles. Only the three the caller itself uses; never the
+        // CloudFormation execution role or a wildcard. RESIDUAL RISK (SECURITY.md): the deploy role can still
+        // hand any template to CloudFormation, which runs it with the bootstrap execution role.
         actions: ["sts:AssumeRole"],
-        resources: [this.formatArn({ service: "iam", region: "", resource: "role", resourceName: `cdk-${BOOTSTRAP_QUALIFIER}-*-role-${this.account}-${this.region}` })],
+        resources: ["deploy-role", "file-publishing-role", "lookup-role"].map((kind) =>
+          this.formatArn({ service: "iam", region: "", resource: "role", resourceName: `cdk-${BOOTSTRAP_QUALIFIER}-${kind}-${this.account}-${this.region}` }),
+        ),
       }),
     );
     previewRole.addToPolicy(

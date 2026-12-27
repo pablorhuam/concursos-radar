@@ -2,6 +2,9 @@ name: Collect with Kiro headless
 
 # Dispatched by the pipeline Lambda (EventBridge Scheduler every 6 hours, via the GitHub REST API),
 # or by hand. There is deliberately no schedule trigger here.
+#
+# Order matters: the model (web search over untrusted pages) runs BEFORE any AWS credential exists in the job
+# and with a minimal environment. AWS credentials are configured only afterwards, for the upload and the invoke.
 on:
   workflow_dispatch:
     inputs:
@@ -27,14 +30,14 @@ jobs:
     name: Collect candidates and hand them to the pipeline
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      KIRO_API_KEY: ${{ secrets.KIRO_API_KEY }}
-      AWS_COLLECT_ROLE_ARN: ${{ vars.AWS_COLLECT_ROLE_ARN }}
-      INPUT_BUCKET: ${{ inputs.bucket }}
-      INPUT_FUNCTION: ${{ inputs.function }}
     steps:
       - name: Check configuration
         id: gate
+        env:
+          KIRO_API_KEY: ${{ secrets.KIRO_API_KEY }}
+          AWS_COLLECT_ROLE_ARN: ${{ vars.AWS_COLLECT_ROLE_ARN }}
+          INPUT_BUCKET: ${{ inputs.bucket }}
+          INPUT_FUNCTION: ${{ inputs.function }}
         run: |
           if [ -z "$KIRO_API_KEY" ]; then
             echo "::notice title=headless skipped::Secret KIRO_API_KEY is not set. Nothing was collected and no data was touched."
@@ -53,29 +56,34 @@ jobs:
           fi
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: steps.gate.outputs.enabled == 'true'
-
-      - name: Configure AWS credentials (OIDC)
-        if: steps.gate.outputs.enabled == 'true'
-        uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_COLLECT_ROLE_ARN }}
-          aws-region: us-east-1
+          persist-credentials: false
 
-      - name: Install Kiro CLI
+      - name: Install Kiro CLI (pinned version, installer pinned by checksum)
         if: steps.gate.outputs.enabled == 'true'
+        env:
+          KIRO_CLI_VERSION: "3.14.0"
+          KIRO_INSTALLER_SHA256: "a8bce4c6b740deb61009e3ad10995ec3027a51e6345025f1a2e5048ffdbf4b84"
         run: |
-          curl -fsSL https://cli.kiro.dev/install | bash
+          curl -fsSL https://cli.kiro.dev/install -o "$RUNNER_TEMP/kiro-install.sh"
+          echo "$KIRO_INSTALLER_SHA256  $RUNNER_TEMP/kiro-install.sh" | sha256sum --check --strict
+          bash "$RUNNER_TEMP/kiro-install.sh" --version "$KIRO_CLI_VERSION"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Run headless collection
+      # No AWS credentials exist yet. The model gets a clean environment: no OIDC request variables, no
+      # GitHub token, no inputs. Only PATH, HOME and the Kiro key are passed.
+      - name: Run headless collection (no AWS credentials, minimal environment)
         id: collect
         if: steps.gate.outputs.enabled == 'true'
+        env:
+          KIRO_API_KEY: ${{ secrets.KIRO_API_KEY }}
         run: |
           mkdir -p out
           set +e
-          bash scripts/headless-collect.sh collect out/editais.json
+          env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 KIRO_API_KEY="$KIRO_API_KEY" \
+            bash scripts/headless-collect.sh collect out/editais.json
           rc=$?
           set -e
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
@@ -83,17 +91,28 @@ jobs:
             echo "::warning title=headless failed::scripts/headless-collect.sh exited with $rc. The pipeline will keep the previous data."
           fi
 
+      - name: Configure AWS credentials (OIDC), after the model has finished
+        if: steps.gate.outputs.enabled == 'true'
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ vars.AWS_COLLECT_ROLE_ARN }}
+          aws-region: us-east-1
+
       - name: Upload candidates to the inbox
         id: upload
         if: steps.gate.outputs.enabled == 'true' && steps.collect.outputs.rc == '0'
+        env:
+          INPUT_BUCKET: ${{ inputs.bucket }}
         run: |
           key="inbox/editais-$(date -u +%Y%m%dT%H%M%SZ).json"
           aws s3 cp out/editais.json "s3://$INPUT_BUCKET/$key" --content-type application/json --only-show-errors
 
-      - name: Invoke pipeline ingest
+      # aws lambda invoke exits 0 on a function error and on a lock conflict, so the result is checked explicitly.
+      - name: Invoke pipeline ingest and fail on Lambda error or lock
         if: steps.gate.outputs.enabled == 'true'
         env:
           COLLECT_RC: ${{ steps.collect.outputs.rc }}
+          INPUT_FUNCTION: ${{ inputs.function }}
         run: |
           if [ "$COLLECT_RC" = "0" ]; then
             payload='{"mode":"ingest"}'
@@ -101,5 +120,6 @@ jobs:
             payload="{\"mode\":\"ingest\",\"headlessError\":\"headless exited with code $COLLECT_RC\"}"
           fi
           aws lambda invoke --function-name "$INPUT_FUNCTION" --cli-binary-format raw-in-base64-out \
-            --payload "$payload" out/ingest-result.json --only-show-errors
-          cat out/ingest-result.json
+            --payload "$payload" out/ingest-result.json --only-show-errors > out/invoke-meta.json
+          cat out/invoke-meta.json out/ingest-result.json
+          node scripts/check-ingest-result.mjs out/invoke-meta.json out/ingest-result.json

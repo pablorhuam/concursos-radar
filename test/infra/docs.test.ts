@@ -46,9 +46,28 @@ describe("documentation", () => {
     for (const r of rows) {
       const cells = r.split("|").map((c) => c.trim());
       expect(cells.length, r).toBe(8);
-      expect(cells[5], r).toMatch(/^(passou|não testado)$/);
+      expect(cells[5], r).toMatch(/^(passou|parcial|não testado)$/);
+      // Status must not be stronger than its own evidence.
+      if (cells[5] === "passou") expect(cells[6], r).not.toMatch(/não testado|estimativa/i);
+      if (cells[5] === "parcial") expect(cells[6], r).toMatch(/não testado|estimativa|não executad/i);
       expect(cells[4], r).not.toBe("");
     }
+  });
+
+  it("RED/GREEN: the status check rejects a passou row whose evidence says não testado, and accepts the same row as parcial", () => {
+    const stronger = (status: string, evidence: string) => status === "passou" && /não testado|estimativa/i.test(evidence);
+    expect(stronger("passou", "Template verificado. Disparo real: não testado")).toBe(true);
+    expect(stronger("parcial", "Template verificado. Disparo real: não testado")).toBe(false);
+    expect(stronger("passou", "269 passed")).toBe(false);
+  });
+
+  it("SECURITY.md states the residual CDK bootstrap risk instead of claiming there is no administrator path", () => {
+    const t = read("SECURITY.md");
+    expect(t).not.toContain("Nenhuma política usa");
+    expect(t).toContain("deploy-role");
+    expect(t).toMatch(/cfn-exec/);
+    expect(t).toMatch(/risco residual/i);
+    expect(t).toContain("feat/*");
   });
 
   it("PR_BODY.md keeps placeholders only for values known after the push", () => {

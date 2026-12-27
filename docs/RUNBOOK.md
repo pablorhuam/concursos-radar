@@ -85,6 +85,10 @@ Responsável: o dono do repositório. A CI nunca implanta produção. Esta seç�
 2. Sem `KIRO_API_KEY`, sem a variável ou com entradas inválidas, o workflow termina verde com o aviso "headless skipped" e não toca nos dados.
 3. Em caso de sucesso, os candidatos vão para `inbox/editais-<hora utc>.json` e a Lambda é invocada com `{"mode":"ingest"}`. Se o Kiro falhar, a Lambda é invocada com `{"mode":"ingest","headlessError":"..."}` e os dados anteriores permanecem.
 
+O passo de invoke falha o workflow quando a Lambda devolve erro de função ou `reason: "locked"` (nesse caso os candidatos ficam no inbox para a próxima ingestão). O Kiro roda antes de qualquer credencial AWS existir no job.
+
+Para atualizar o Kiro CLI, mude `KIRO_CLI_VERSION` e `KIRO_INSTALLER_SHA256` nos workflows `collect-headless.yml` e `pr-review.yml` no mesmo commit (o checksum é `curl -fsSL https://cli.kiro.dev/install | sha256sum`, depois de ler o script). Um checksum que não confere faz o workflow falhar antes de executar o instalador.
+
 A execução real do Kiro headless não foi comprovada. A primeira execução manual é o teste real: confira o log do workflow, o objeto em `inbox/` e `meta.json` `sources.headless`.
 
 ## 7. Coletor do DOU

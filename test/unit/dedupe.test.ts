@@ -80,3 +80,71 @@ describe("mergeEditais", () => {
     expect(old).toEqual(snapshot);
   });
 });
+
+describe("review fix: headless never overrides a trusted-source record", () => {
+  const trusted = makeEdital({
+    fonte: "dou",
+    status: "suspenso",
+    urlOriginal: "https://www.gov.br/oficial/edital",
+    titulo: "Concurso Publico 01/2025",
+    numeroEdital: undefined,
+    anoEdital: undefined,
+    inscricoesAte: "2025-07-01",
+    classificadoPor: "regra",
+  });
+  const headless = makeEdital({
+    id: "h-1",
+    fonte: "headless",
+    status: "aberto",
+    urlOriginal: "https://outro.gov.br/x",
+    numeroEdital: undefined,
+    anoEdital: undefined,
+    inscricoesAte: "2025-12-31",
+    vagas: 999,
+    banca: "Banca Falsa",
+    cargos: [{ nome: "Cargo Falso", carreiraId: "juridica", escolaridade: "Superior" }],
+    carreiras: ["juridica"],
+    classificadoPor: "headless",
+  });
+
+  it("keeps status, URL, title, deadline, cargos and publication date of the trusted record", () => {
+    const out = mergeEditais([trusted], [headless]);
+    expect(out).toHaveLength(1);
+    const m = out[0]!;
+    expect(m.status).toBe("suspenso");
+    expect(m.urlOriginal).toBe("https://www.gov.br/oficial/edital");
+    expect(m.inscricoesAte).toBe("2025-07-01");
+    expect(m.cargos).toEqual(trusted.cargos);
+    expect(m.carreiras).toEqual(trusted.carreiras);
+    expect(m.publicadoEm).toBe(trusted.publicadoEm);
+    expect(m.fonte).toBe("dou");
+  });
+
+  it("may only fill fields the trusted record does not have", () => {
+    const m = mergeEditais([trusted], [headless])[0]!;
+    expect(m.vagas).toBe(999);
+    expect(m.banca).toBe("Banca Falsa");
+    // Identity fields stay as the trusted source reported them.
+    expect(m.numeroEdital).toBe(trusted.numeroEdital);
+    expect(m.anoEdital).toBe(trusted.anoEdital);
+  });
+
+  it("a trusted observation still overrides a record first seen by headless, and takes over its fonte", () => {
+    const first = mergeEditais([], [headless]);
+    const m = mergeEditais(first, [trusted])[0]!;
+    expect(m.status).toBe("suspenso");
+    expect(m.urlOriginal).toBe("https://www.gov.br/oficial/edital");
+    expect(m.fonte).toBe("dou");
+    // The record keeps its id, so the store row stays the same one.
+    expect(m.id).toBe("h-1");
+    // After the takeover headless cannot change it any more.
+    const again = mergeEditais([m], [{ ...headless, status: "encerrado", urlOriginal: "https://x.gov.br/y" }])[0]!;
+    expect(again.status).toBe("suspenso");
+    expect(again.urlOriginal).toBe("https://www.gov.br/oficial/edital");
+  });
+
+  it("headless over headless still updates normally", () => {
+    const m = mergeEditais([headless], [{ ...headless, status: "encerrado" }])[0]!;
+    expect(m.status).toBe("encerrado");
+  });
+});

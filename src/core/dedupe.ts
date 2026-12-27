@@ -27,9 +27,31 @@ function minDate(a: string, b: string): string {
   return dayKey(a) <= dayKey(b) ? a : b;
 }
 
+/**
+ * Sources whose output is untrusted model output (web search). They never change what a deterministic
+ * source already reported: no status, URL, title, deadline, cargos or publication date.
+ */
+export const UNTRUSTED_FONTES: readonly string[] = ["headless"];
+const isUntrusted = (fonte: string): boolean => UNTRUSTED_FONTES.includes(fonte);
+
+/** The only fields an untrusted observation may fill in on a trusted record, and only when the record lacks them. */
+const FILL_ONLY_FIELDS = ["banca", "municipio", "vagas"] as const;
+
 /** Merge an incoming observation into an existing item (same logical edital). */
 export function mergeEdital(existing: Edital, incoming: Edital): Edital {
   const merged: Edital = { ...existing };
+  if (isUntrusted(incoming.fonte) && !isUntrusted(existing.fonte)) {
+    for (const f of FILL_ONLY_FIELDS) {
+      if (merged[f] === undefined && incoming[f] !== undefined) Object.assign(merged, { [f]: incoming[f] });
+    }
+    merged.coletadoEm = incoming.coletadoEm > existing.coletadoEm ? incoming.coletadoEm : existing.coletadoEm;
+    if (existing.cargos.length === 0 && incoming.cargos.length > 0) {
+      merged.cargos = incoming.cargos;
+      merged.carreiras = incoming.carreiras;
+      merged.classificadoPor = incoming.classificadoPor;
+    }
+    return merged;
+  }
   const fields = [
     "urlOriginal", "titulo", "banca", "municipio", "inscricoesAte", "inscricoesDe",
     "vagas", "status", "numeroEdital", "anoEdital",
@@ -38,6 +60,8 @@ export function mergeEdital(existing: Edital, incoming: Edital): Edital {
     const v = incoming[f];
     if (v !== undefined) Object.assign(merged, { [f]: v });
   }
+  // A deterministic source confirming a record first seen through headless takes it over (the id stays).
+  if (isUntrusted(existing.fonte) && !isUntrusted(incoming.fonte)) merged.fonte = incoming.fonte;
   merged.publicadoEm = minDate(existing.publicadoEm, incoming.publicadoEm);
   merged.coletadoEm = incoming.coletadoEm > existing.coletadoEm ? incoming.coletadoEm : existing.coletadoEm;
   // A manual classification is never overwritten; otherwise take the incoming one when it has cargos.

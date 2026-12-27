@@ -51,11 +51,10 @@ describe("workflows", () => {
     expect(text).not.toMatch(/cdk (deploy|bootstrap) concursos-radar-prod/);
   });
 
-  it("collect-headless is dispatch-only, installs kiro-cli with the documented line, runs the script through bash and skips without KIRO_API_KEY", () => {
+  it("collect-headless is dispatch-only, runs the script through bash and skips without KIRO_API_KEY", () => {
     const w = load("collect-headless.yml");
     expect(Object.keys(w["on"])).toEqual(["workflow_dispatch"]);
     const text = raw("collect-headless.yml");
-    expect(text).toContain("curl -fsSL https://cli.kiro.dev/install | bash");
     expect(text).toContain("bash scripts/headless-collect.sh collect");
     expect(text).toContain("secrets.KIRO_API_KEY");
     expect(text).toContain("vars.AWS_COLLECT_ROLE_ARN");
@@ -67,14 +66,78 @@ describe("workflows", () => {
     expect(text.indexOf("headless skipped")).toBeLessThan(text.indexOf("Install Kiro CLI"));
   });
 
-  it("pr-review uses KIRO_API_KEY by name, read-only trusted tools, pull-requests: write and skips when the secret is missing", () => {
-    const w = load("pr-review.yml");
-    expect(w["permissions"]).toEqual({ contents: "read", "pull-requests": "write" });
+  type Step = { name?: string; uses?: string; run?: string; env?: Record<string, string>; if?: string };
+  const steps = (f: string, job: string): Step[] => load(f)["jobs"][job].steps;
+  const indexOfStep = (list: Step[], needle: string): number => {
+    const i = list.findIndex((st) => `${st.name ?? ""} ${st.uses ?? ""}`.includes(needle));
+    expect(i, `step with "${needle}"`).toBeGreaterThanOrEqual(0);
+    return i;
+  };
+
+  it("review fix: headless job order is install Kiro, run Kiro WITHOUT AWS credentials, then configure AWS, upload, invoke", () => {
+    const list = steps("collect-headless.yml", "collect");
+    const install = indexOfStep(list, "Install Kiro CLI");
+    const collect = indexOfStep(list, "Run headless collection");
+    const aws = indexOfStep(list, "configure-aws-credentials");
+    const upload = indexOfStep(list, "Upload candidates");
+    const invoke = indexOfStep(list, "Invoke pipeline ingest");
+    expect([install, collect, aws, upload, invoke]).toEqual([...[install, collect, aws, upload, invoke]].sort((x, y) => x - y));
+    expect(list.filter((st) => st.uses?.startsWith("aws-actions/configure-aws-credentials"))).toHaveLength(1);
+    // No AWS credentials step before the model, and the model step gets a clean environment.
+    const run = list[collect]?.run ?? "";
+    expect(run).toMatch(/env -i /);
+    expect(run).toContain("KIRO_API_KEY=");
+    for (const forbidden of ["AWS_", "GITHUB_TOKEN", "GH_TOKEN", "ACTIONS_ID_TOKEN", "INPUT_"]) expect(run, forbidden).not.toContain(forbidden);
+    expect(Object.keys(list[collect]?.env ?? {})).toEqual(["KIRO_API_KEY"]);
+    // The Kiro key is not in the job environment, so install and AWS steps never see it.
+    expect(load("collect-headless.yml")["jobs"]["collect"].env).toBeUndefined();
+    expect(list[install]?.env).not.toHaveProperty("KIRO_API_KEY");
+  });
+
+  it("review fix: the Kiro installer is pinned by version and by checksum, never piped to a shell", () => {
+    for (const f of ["collect-headless.yml", "pr-review.yml"]) {
+      const text = raw(f);
+      expect(text, f).not.toMatch(/curl[^\n]*\|\s*(ba)?sh/);
+      expect(text, f).toMatch(/KIRO_CLI_VERSION: "\d+\.\d+\.\d+"/);
+      expect(text, f).toMatch(/KIRO_INSTALLER_SHA256: "[0-9a-f]{64}"/);
+      expect(text, f).toContain("sha256sum --check --strict");
+      expect(text, f).toContain('--version "$KIRO_CLI_VERSION"');
+    }
+  });
+
+  it("review fix: the ingest step fails on a Lambda error or a lock conflict", () => {
+    const list = steps("collect-headless.yml", "collect");
+    const invoke = list[indexOfStep(list, "Invoke pipeline ingest")]?.run ?? "";
+    expect(invoke).toContain("> out/invoke-meta.json");
+    expect(invoke).toContain("node scripts/check-ingest-result.mjs out/invoke-meta.json out/ingest-result.json");
+    expect(invoke.trim().split("\n").pop()).toContain("check-ingest-result.mjs");
+  });
+
+  it("pr-review uses KIRO_API_KEY by name, read-only trusted tools and skips when the secret is missing", () => {
     const text = raw("pr-review.yml");
     expect(text).toContain("secrets.KIRO_API_KEY");
     expect(text).toContain("--trust-tools=read_file,grep_search");
     expect(text).not.toContain("--trust-all-tools");
     expect(text).toContain("PR review skipped");
+  });
+
+  it("review fix: pr-review is read-only by default, the model job has no write token, fork PRs are skipped, output is redacted", () => {
+    const w = load("pr-review.yml");
+    expect(w["permissions"]).toEqual({ contents: "read" });
+    const review = w["jobs"]["review"];
+    const comment = w["jobs"]["comment"];
+    expect(review.permissions).toEqual({ contents: "read" });
+    expect(review.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+    expect(comment.permissions).toEqual({ contents: "read", "pull-requests": "write" });
+    expect(comment.needs).toBe("review");
+    // The write token and the Kiro key never meet in one job.
+    expect(JSON.stringify(comment)).not.toContain("KIRO_API_KEY");
+    expect(JSON.stringify(review)).not.toMatch(/GH_TOKEN|github\.token/);
+    const modelStep = (review.steps as Step[]).find((st) => st.run?.includes("kiro-cli chat")) as Step;
+    expect(modelStep.run).toMatch(/env -i /);
+    expect(modelStep.run).toContain("node scripts/redact-secrets.mjs KIRO_API_KEY");
+    expect(Object.keys(modelStep.env ?? {})).toEqual(["KIRO_API_KEY"]);
+    expect(review.env).toBeUndefined();
   });
 
   it("no workflow contains a literal secret, account id or ARN", () => {
@@ -84,7 +147,11 @@ describe("workflows", () => {
     }
   });
 
-  it("every action is referenced with a version tag", () => {
-    for (const f of files) for (const m of raw(f).matchAll(/uses:\s*(\S+)/g)) expect(m[1], f).toMatch(/@v\d+$/);
+  it("review fix: every action is pinned by full commit SHA (tag kept as a comment)", () => {
+    for (const f of files) {
+      const uses = [...raw(f).matchAll(/^\s*(?:- )?uses:\s*(.+)$/gm)].map((m) => m[1] as string);
+      expect(uses.length, f).toBeGreaterThanOrEqual(0);
+      for (const u of uses) expect(u, f).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+/);
+    }
   });
 });

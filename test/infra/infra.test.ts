@@ -1,9 +1,9 @@
 import { Match } from "aws-cdk-lib/assertions";
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { githubTemplate, siteTemplate, synthToDir } from "./helpers.js";
+import { fakeWebDir, githubTemplate, siteTemplate, synthToDir } from "./helpers.js";
 
 const FORBIDDEN_PREFIXES = ["AWS::WAFv2::", "AWS::EC2::NatGateway", "AWS::EC2::VPC", "AWS::RDS::", "AWS::ApiGateway::", "AWS::ApiGatewayV2::", "AWS::ElasticLoadBalancingV2::"];
 
@@ -205,14 +205,14 @@ describe("github stack", () => {
     given.resourceCountIs("Custom::AWSCDKOpenIdConnectProvider", 0);
   });
 
-  it("restricts trust to this repository: preview to branches and pull requests, collect to main", () => {
+  it("restricts trust to this repository: preview to feat/* branches and pull requests, collect to main", () => {
     const t = githubTemplate();
     const roles = Object.values(t.findResources("AWS::IAM::Role")).filter((r) => String(r.Properties.RoleName).startsWith("concursos-radar-github-"));
     const sub = (name: string) => {
       const r = roles.find((x) => x.Properties.RoleName === name);
       return r?.Properties.AssumeRolePolicyDocument.Statement[0].Condition.StringLike["token.actions.githubusercontent.com:sub"];
     };
-    expect(sub("concursos-radar-github-preview-deploy")).toEqual(["repo:pablorhuam/concursos-radar:ref:refs/heads/*", "repo:pablorhuam/concursos-radar:pull_request"]);
+    expect(sub("concursos-radar-github-preview-deploy")).toEqual(["repo:pablorhuam/concursos-radar:ref:refs/heads/feat/*", "repo:pablorhuam/concursos-radar:pull_request"]);
     expect(sub("concursos-radar-github-collect")).toEqual(["repo:pablorhuam/concursos-radar:ref:refs/heads/main"]);
   });
 
@@ -233,6 +233,93 @@ describe("github stack", () => {
         expect(JSON.stringify(s.Resource)).not.toBe('"*"');
         expect(JSON.stringify(s.Action)).not.toContain('"*"');
       }
+    }
+  });
+});
+
+describe("review fix: what CloudFront can read from the bucket", () => {
+  type Stmt = { Effect: string; Principal?: { Service?: string }; Action: string | string[]; Resource?: unknown; NotResource?: unknown };
+  /** Key part of a bucket object ARN resolved by CDK: the last string of the Fn::Join ("/key"), or "" for the bucket itself. */
+  const keyOf = (arn: unknown): string => {
+    const join = (arn as { "Fn::Join"?: [string, unknown[]] })["Fn::Join"];
+    const last = join ? join[1][join[1].length - 1] : undefined;
+    return typeof last === "string" && last.startsWith("/") ? last.slice(1) : "";
+  };
+  const glob = (pattern: string, key: string) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`).test(key);
+  const asList = <T>(x: T | T[] | undefined): T[] => (x === undefined ? [] : Array.isArray(x) ? x : [x]);
+
+  /** Minimal S3 policy evaluation for the CloudFront service principal and s3:GetObject: explicit deny wins. */
+  function cloudFrontCanGet(stage: "preview" | "prod", webDir: string, key: string): boolean {
+    const t = siteTemplate(stage, { webAssetPath: webDir });
+    const policy = Object.values(t.findResources("AWS::S3::BucketPolicy"))[0]!.Properties.PolicyDocument.Statement as Stmt[];
+    const forCf = policy.filter((s) => s.Principal?.Service === "cloudfront.amazonaws.com" && asList(s.Action).includes("s3:GetObject"));
+    const denied = forCf.some(
+      (s) =>
+        s.Effect === "Deny" &&
+        (s.NotResource !== undefined ? !asList(s.NotResource).some((r) => glob(keyOf(r), key)) : asList(s.Resource).some((r) => glob(keyOf(r), key))),
+    );
+    const allowed = forCf.some((s) => s.Effect === "Allow" && asList(s.Resource).some((r) => glob(keyOf(r), key)));
+    return allowed && !denied;
+  }
+
+  const webDir = (() => {
+    const dir = fakeWebDir();
+    for (const f of ["app.js", "styles.css", "favicon.svg", "apple-touch-icon.png"]) writeFileSync(join(dir, f), "x");
+    mkdirSync(join(dir, "img"));
+    writeFileSync(join(dir, "img", "a.png"), "x");
+    return dir;
+  })();
+
+  it.each(["preview", "prod"] as const)("%s: CloudFront reads the web assets and editais.json/meta.json only", (stage) => {
+    for (const ok of ["index.html", "app.js", "styles.css", "favicon.svg", "apple-touch-icon.png", "img/a.png", "editais.json", "meta.json"]) {
+      expect(cloudFrontCanGet(stage, webDir, ok), ok).toBe(true);
+    }
+    for (const no of ["inbox/editais-20250101T000000Z.json", "inbox/classify-1.json", "versions/2025-06-15T15-00-00-000Z/editais.json", "versions/x/meta.json", "other/secret.json", "editais.json.bak", "img/b.png"]) {
+      expect(cloudFrontCanGet(stage, webDir, no), no).toBe(false);
+    }
+  });
+
+  it("the Lambda role is scoped to the keys it uses, never to the whole bucket", () => {
+    for (const stage of ["preview", "prod"] as const) {
+      const t = siteTemplate(stage);
+      const fnPolicy = Object.values(t.findResources("AWS::IAM::Policy")).find((p) => JSON.stringify(p.Properties.Roles).includes("PipelineServiceRole"));
+      const s3 = (fnPolicy?.Properties.PolicyDocument.Statement as Stmt[]).filter((x) => JSON.stringify(x.Action).includes("s3:"));
+      expect(s3.length).toBeGreaterThan(0);
+      for (const st of s3) {
+        for (const r of asList(st.Resource)) expect(["", "editais.json", "meta.json", "versions/*", "inbox/*"], JSON.stringify(st)).toContain(keyOf(r));
+        // No wildcard actions and no bucket-wide object access.
+        expect(JSON.stringify(st.Action)).not.toMatch(/s3:\*|GetObject\*|List\*|Get\*|PutObject\*|DeleteObject\*|Abort\*/);
+      }
+      const keysFor = (action: string) => s3.filter((x) => asList(x.Action).includes(action)).flatMap((x) => asList(x.Resource).map(keyOf)).sort();
+      expect(keysFor("s3:PutObject")).toEqual(["editais.json", "meta.json", "versions/*"]);
+      expect(keysFor("s3:DeleteObject")).toEqual(["inbox/*"]);
+      expect(keysFor("s3:GetObject")).toEqual(["editais.json", "inbox/*", "meta.json", "versions/*"]);
+      // Needed so a missing key answers NoSuchKey instead of AccessDenied (first run, empty bucket).
+      expect(keysFor("s3:ListBucket")).toEqual([""]);
+    }
+  });
+});
+
+describe("review fix: preview role cannot reach account admin through CDK bootstrap roles", () => {
+  it("assumes only the deploy, file-publishing and lookup bootstrap roles, never the CloudFormation execution role or a wildcard role", () => {
+    const t = githubTemplate();
+    const policy = Object.values(t.findResources("AWS::IAM::Policy")).find((p) => JSON.stringify(p.Properties.Roles).includes("PreviewDeployRole"));
+    const statements = policy?.Properties.PolicyDocument.Statement as { Action: string | string[]; Resource: unknown }[];
+    const assume = statements.filter((s) => JSON.stringify(s.Action).includes("sts:AssumeRole"));
+    expect(assume).toHaveLength(1);
+    const resources = JSON.stringify(assume[0]?.Resource);
+    for (const r of ["deploy-role", "file-publishing-role", "lookup-role"]) expect(resources).toContain(`cdk-hnb659fds-${r}-`);
+    expect(resources).not.toContain("cfn-exec");
+    expect(resources).not.toContain("image-publishing");
+    expect(resources).not.toMatch(/cdk-hnb659fds-\*/);
+    expect(resources).not.toContain("role-*");
+  });
+
+  it("no other role in the github stack may assume CDK bootstrap roles", () => {
+    const t = githubTemplate();
+    for (const p of Object.values(t.findResources("AWS::IAM::Policy"))) {
+      if (JSON.stringify(p.Properties.Roles).includes("PreviewDeployRole")) continue;
+      expect(JSON.stringify(p.Properties.PolicyDocument)).not.toContain("sts:AssumeRole");
     }
   });
 });

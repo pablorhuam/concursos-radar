@@ -17,6 +17,8 @@ import * as sns from "aws-cdk-lib/aws-sns";
 import * as subs from "aws-cdk-lib/aws-sns-subscriptions";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import type { Construct } from "constructs";
+import { readdirSync } from "node:fs";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export type Stage = "preview" | "prod";
@@ -49,6 +51,20 @@ export interface SiteStackProps extends StackProps {
    * Only a positive number sets it.
    */
   reservedConcurrency?: number;
+}
+
+/** Every file under dir as a bucket key (forward slashes). */
+function listKeys(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (d: string): void => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const full = join(d, e.name);
+      if (e.isDirectory()) walk(full);
+      else out.push(relative(dir, full).split("\\").join("/"));
+    }
+  };
+  walk(dir);
+  return out;
 }
 
 const CSP = [
@@ -120,6 +136,18 @@ export class SiteStack extends Stack {
       enableAcceptEncodingBrotli: true,
     });
     const origin = origins.S3BucketOrigin.withOriginAccessControl(bucket);
+    // The OAC policy allows GetObject on the whole bucket. CloudFront may only read what the site needs:
+    // the built web assets plus the two published data files. inbox/, versions/ and any other prefix are denied.
+    const publicKeys = [...new Set([...listKeys(props.webAssetPath), "editais.json", "meta.json"])];
+    bucket.addToResourcePolicy(
+      new iam.PolicyStatement({
+        sid: "CloudFrontReadsOnlyPublicKeys",
+        effect: iam.Effect.DENY,
+        principals: [new iam.ServicePrincipal("cloudfront.amazonaws.com")],
+        actions: ["s3:GetObject"],
+        notResources: publicKeys.map((k) => bucket.arnForObjects(k)),
+      }),
+    );
     const dataBehavior: cloudfront.BehaviorOptions = {
       origin,
       viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
@@ -193,8 +221,23 @@ export class SiteStack extends Stack {
         ...(dispatch ? { GITHUB_REPOSITORY: REPOSITORY, HEADLESS_TOKEN_PARAM: n.tokenParam } : {}),
       },
     });
-    bucket.grantReadWrite(fn);
-    bucket.grantDelete(fn);
+    // Only the keys the pipeline uses: no access to the web assets, no wildcard actions.
+    // ListBucket stays bucket-wide on purpose: without it S3 answers AccessDenied instead of NoSuchKey for a
+    // missing key (empty bucket on the first run).
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ["s3:ListBucket"], resources: [bucket.bucketArn] }));
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["s3:GetObject"],
+        resources: ["editais.json", "meta.json", "versions/*", "inbox/*"].map((k) => bucket.arnForObjects(k)),
+      }),
+    );
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["s3:PutObject"],
+        resources: ["editais.json", "meta.json", "versions/*"].map((k) => bucket.arnForObjects(k)),
+      }),
+    );
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ["s3:DeleteObject"], resources: [bucket.arnForObjects("inbox/*")] }));
     table.grantReadWriteData(fn);
     if (dispatch) {
       // Read access to this one parameter name. IaC never creates or holds the token value.

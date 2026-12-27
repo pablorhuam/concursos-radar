@@ -20,8 +20,8 @@
 | Limite | Valor/linha de base | Como medir |
 |---|---|---|
 | Tamanho de `dist/web` | 481381 bytes (`app.js` 468311, 98200 gzip) | `npm run build && du -sb dist/web` |
-| Testes unitários, de integração e de infraestrutura | 269 testes em 19 arquivos | `npm test` |
-| Testes E2E | 51 (desktop e iPhone) | `npm run test:e2e` |
+| Testes unitários, de integração e de infraestrutura | 297 testes em 20 arquivos | `npm test` |
+| Testes E2E | 57 (desktop e iPhone) | `npm run test:e2e` |
 | Violações axe sérias ou críticas | 0 | `npm run test:e2e` |
 | Erros de console e de rede nos E2E | 0, com URL e status registrados | `network-console.log` anexado a cada teste |
 | Recursos proibidos nos templates | 0 | `npm run check:iac-rules` |

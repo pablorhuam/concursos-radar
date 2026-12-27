@@ -61,11 +61,13 @@ const els = {
 interface AppState {
   all: Edital[];
   meta: Meta | null;
+  /** Items of editais.json that failed validation and were left out of the list. */
+  skipped: number;
   filters: Filters;
   now: Date;
 }
 
-const state: AppState = { all: [], meta: null, filters: parseQuery(location.search), now: new Date() };
+const state: AppState = { all: [], meta: null, skipped: 0, filters: parseQuery(location.search), now: new Date() };
 const chipButtons = new Map<string, HTMLButtonElement>();
 
 function plural(n: number, one: string, many: string): string {
@@ -129,6 +131,16 @@ function renderBanners(meta: Meta): void {
             ? "A última coleta com sucesso foi há mais de 12 horas. Confira no edital oficial antes de se inscrever."
             : "Nenhuma coleta foi concluída ainda. Confira no edital oficial antes de se inscrever.",
         ),
+      ),
+    );
+  }
+  if (state.skipped > 0) {
+    banners.push(
+      el(
+        "div",
+        { class: "notice-box stale", role: "status", id: "ignorados" },
+        el("h3", {}, `${state.skipped} ${plural(state.skipped, "concurso ignorado", "concursos ignorados")}`),
+        el("p", {}, "Alguns dados vieram em formato inválido e não são exibidos. Confira no edital oficial."),
       ),
     );
   }
@@ -267,9 +279,10 @@ function setSheet(open: boolean): void {
 async function start(): Promise<void> {
   renderLoading();
   try {
-    const { editais, meta } = await loadData((input, init) => fetch(input, init));
+    const { editais, skipped, meta } = await loadData((input, init) => fetch(input, init));
     state.now = new Date();
     state.meta = meta;
+    state.skipped = skipped;
     state.all = recentSorted(editais, state.now);
     els.updated.textContent = meta.lastSuccessAt ? formatAtualizadoEm(meta.lastSuccessAt) : "Sem atualização registrada";
     renderBanners(meta);

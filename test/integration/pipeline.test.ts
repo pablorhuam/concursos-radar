@@ -356,3 +356,60 @@ describe("pipeline lock (replaces reserved concurrency)", () => {
     expect(served(objects)).toHaveLength(1);
   });
 });
+
+describe("review fix: an empty dedupe store never shrinks published data", () => {
+  const served3 = [
+    mk({ numeroEdital: "1", titulo: "Concurso A", orgao: "Orgao A" }),
+    mk({ numeroEdital: "2", titulo: "Concurso B", orgao: "Orgao B" }),
+    mk({ numeroEdital: "3", titulo: "Concurso C", orgao: "Orgao C" }),
+  ];
+
+  it("a successful run over an empty store keeps the 3 served editais and adds the new one", async () => {
+    const dou = source("dou", () => [mk({ numeroEdital: "4", titulo: "Concurso D", orgao: "Orgao D" })]);
+    const { objects, items, deps } = setup([dou]);
+    objects.seed(EDITAIS_KEY, JSON.stringify({ editais: served3 }));
+    expect(items.rows.size).toBe(0);
+
+    const summary = await runPipeline({ mode: "collect" }, deps());
+
+    expect(summary.published).toBe(true);
+    expect(served(objects).map((e) => e.titulo).sort()).toEqual(["Concurso A", "Concurso B", "Concurso C", "Concurso D"]);
+    // The store is re-hydrated from what the site serves.
+    expect(items.rows.size).toBe(4);
+  });
+
+  it("same for the ingest path (headless inbox) and for the legacy bare-array file", async () => {
+    const { objects, deps } = setup([]);
+    objects.seed(EDITAIS_KEY, JSON.stringify(served3));
+    objects.seed(
+      "inbox/editais-1.json",
+      JSON.stringify({ editais: [{ fonte: "x", orgao: "Orgao Z", titulo: "Concurso Z", urlOriginal: "https://www.gov.br/z", uf: "SP", esfera: "estadual", publicadoEm: "2025-06-14", inscricoesAte: "2025-07-01", cargos: [{ nome: "Analista", escolaridade: "Superior" }] }] }),
+    );
+    const summary = await runPipeline({ mode: "ingest" }, deps());
+    expect(summary.published).toBe(true);
+    const titles = served(objects).map((e) => e.titulo);
+    expect(titles).toContain("Concurso Z");
+    for (const t of ["Concurso A", "Concurso B", "Concurso C"]) expect(titles).toContain(t);
+  });
+
+  it("sample data is not evidence: it is not carried over into a real publication", async () => {
+    const { buildSampleData } = await import("../../scripts/build-sample-data.js");
+    const sample = buildSampleData(NOW);
+    const dou = source("dou", () => [mk({ numeroEdital: "4", titulo: "Concurso D", orgao: "Orgao D" })]);
+    const { objects, deps } = setup([dou]);
+    objects.seed(EDITAIS_KEY, JSON.stringify({ editais: sample.editais }));
+    objects.seed(META_KEY, JSON.stringify(sample.meta));
+    await runPipeline({ mode: "collect" }, deps());
+    expect(served(objects).map((e) => e.titulo)).toEqual(["Concurso D"]);
+    expect(meta(objects).sample).toBe(false);
+  });
+
+  it("items that expired from the 30 day window still leave the site", async () => {
+    const old = mk({ numeroEdital: "9", titulo: "Antigo", publicadoEm: "2025-04-01", inscricoesAte: undefined });
+    const dou = source("dou", () => [mk({ numeroEdital: "4", titulo: "Concurso D", orgao: "Orgao D" })]);
+    const { objects, deps } = setup([dou]);
+    objects.seed(EDITAIS_KEY, JSON.stringify({ editais: [old] }));
+    await runPipeline({ mode: "collect" }, deps());
+    expect(served(objects).map((e) => e.titulo)).toEqual(["Concurso D"]);
+  });
+});

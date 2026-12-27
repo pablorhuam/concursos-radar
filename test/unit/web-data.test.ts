@@ -23,7 +23,20 @@ describe("web data contract", () => {
     expect(out.meta.sample).toBe(true);
   });
   it("tolerates the legacy bare array", () => {
-    expect(parseEditaisFile(published.editais)).toHaveLength(editais.length);
+    expect(parseEditaisFile(published.editais).editais).toHaveLength(editais.length);
+  });
+  it("review fix: one invalid item is skipped and counted, the valid ones still load", async () => {
+    const bad = { ...published.editais[0], urlOriginal: "javascript:alert(1)" };
+    const doc = { editais: [bad, ...published.editais.slice(1)] };
+    const out = await loadData(fakeFetch({ "editais.json": { status: 200, body: doc }, "meta.json": { status: 200, body: publishedMeta } }));
+    expect(out.skipped).toBe(1);
+    expect(out.editais).toHaveLength(editais.length - 1);
+    expect(parseEditaisFile([...published.editais, 42, null]).skipped).toBe(2);
+  });
+  it("review fix: when every item is invalid the format drifted, which is an error and not an empty list", () => {
+    expect(() => parseEditaisFile({ editais: [{ id: 1 }, { id: 2 }] })).toThrow(LoadError);
+    expect(parseEditaisFile({ editais: [] })).toEqual({ editais: [], skipped: 0 });
+    expect(() => parseEditaisFile({ nope: true })).toThrow(LoadError);
   });
   it("classifies failures as rede, http and formato", async () => {
     const ok = { status: 200, body: publishedMeta };
@@ -32,7 +45,7 @@ describe("web data contract", () => {
     await expect(loadData(fakeFetch({ "editais.json": { status: 200, body: { editais: [{ id: 1 }] } }, "meta.json": ok }))).rejects.toBeInstanceOf(LoadError);
   });
   it("filters, counts and URL state", () => {
-    const recent = recentSorted(parseEditaisFile(published), now);
+    const recent = recentSorted(parseEditaisFile(published).editais, now);
     expect(recent.length).toBe(editais.length);
     const f = parseQuery("?carreira=saude,juridica,nope&uf=sp&esfera=x");
     expect(f).toEqual({ carreiras: ["saude", "juridica"], uf: "SP", esfera: "" });

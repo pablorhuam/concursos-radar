@@ -58,6 +58,8 @@ A tabela DynamoDB `concursos-radar-<stage>-items` tem chave `id`, atributos `has
 
 Chave primária por órgão, número e ano do edital e fonte; chave secundária por título normalizado. Prorrogação atualiza `inscricoesAte`. Escritas no DynamoDB são condicionais por hash de conteúdo; conflito é contado, não fatal.
 
+O DynamoDB não é a única memória do que o site serve. Antes de mesclar, os itens do `editais.json` publicado que o armazenamento não conhece são semeados nele (exceto quando `meta.json` marca dados de amostra), então uma tabela vazia ou trocada não faz uma execução bem-sucedida publicar menos itens; só a janela de 30 dias remove itens. Entre fontes, o item do headless não sobrescreve um registro de fonte determinística (só preenche banca, município e vagas ausentes); quando uma fonte determinística confirma um registro criado pelo headless, ela o assume e o `id` permanece.
+
 ## Lock contra execuções sobrepostas
 
 A conta real tem cota de concorrência 10 e rejeita qualquer reserva (`ReservedConcurrentExecutions=1` falhou no deploy). A reserva ficou desligada por padrão (só com `-c reservedConcurrency=<número positivo>`). No lugar, `runPipeline` adquire um item de lock condicional (`attribute_not_exists(id) OR expiresAt < :now`) com validade de 360 segundos, maior que o timeout de 5 minutos, e o libera em `finally`. Se o lock está em uso, a execução registra o motivo e sai sem tocar em dados. Um lock de execução que caiu expira sozinho, e o TTL do DynamoDB só faz a limpeza.

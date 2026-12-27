@@ -3,8 +3,7 @@ import { CARREIRA_IDS, editalSchema, metaSchema } from "../src/core/schema.js";
 import { dayKey, daysBetween, isRecent } from "../src/core/recency.js";
 import type { Edital, Meta } from "../src/core/types.js";
 
-/** Published editais.json is {"editais":[...]}; the legacy shape is a bare array. Both are accepted. */
-const editaisFileSchema = z.union([z.object({ editais: z.array(editalSchema) }), z.array(editalSchema)]);
+const editaisEnvelopeSchema = z.union([z.object({ editais: z.array(z.unknown()) }), z.array(z.unknown())]);
 
 export type LoadErrorKind = "rede" | "http" | "formato";
 
@@ -17,10 +16,22 @@ export class LoadError extends Error {
   }
 }
 
-export function parseEditaisFile(json: unknown): Edital[] {
-  const parsed = editaisFileSchema.safeParse(json);
-  if (!parsed.success) throw new LoadError("formato", "editais.json inválido");
-  return Array.isArray(parsed.data) ? parsed.data : parsed.data.editais;
+/**
+ * Published editais.json is {"editais":[...]}; the legacy shape is a bare array. Both are accepted.
+ * Each item is validated on its own: an invalid one is skipped and counted, the rest still render.
+ * When every item is invalid the data format itself drifted, which is an error, not a partial list.
+ */
+export function parseEditaisFile(json: unknown): { editais: Edital[]; skipped: number } {
+  const envelope = editaisEnvelopeSchema.safeParse(json);
+  if (!envelope.success) throw new LoadError("formato", "editais.json inválido");
+  const list = Array.isArray(envelope.data) ? envelope.data : envelope.data.editais;
+  const editais: Edital[] = [];
+  for (const item of list) {
+    const r = editalSchema.safeParse(item);
+    if (r.success) editais.push(r.data);
+  }
+  if (list.length > 0 && editais.length === 0) throw new LoadError("formato", "editais.json inválido");
+  return { editais, skipped: list.length - editais.length };
 }
 
 export function parseMeta(json: unknown): Meta {
@@ -45,12 +56,12 @@ async function getJson(fetchImpl: typeof fetch, url: string): Promise<unknown> {
 }
 
 /** Relative URLs: the published files sit next to index.html. */
-export async function loadData(fetchImpl: typeof fetch): Promise<{ editais: Edital[]; meta: Meta }> {
+export async function loadData(fetchImpl: typeof fetch): Promise<{ editais: Edital[]; skipped: number; meta: Meta }> {
   const [rawEditais, rawMeta] = await Promise.all([
     getJson(fetchImpl, "editais.json"),
     getJson(fetchImpl, "meta.json"),
   ]);
-  return { editais: parseEditaisFile(rawEditais), meta: parseMeta(rawMeta) };
+  return { ...parseEditaisFile(rawEditais), meta: parseMeta(rawMeta) };
 }
 
 /** Defense in depth: the server already filters, the client applies the same 30-day rule. Newest first. */

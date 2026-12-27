@@ -3,7 +3,7 @@ import { z } from "zod";
 import { HEADLESS_FONTE, ingestHeadlessOutput, parseClassifyOutput } from "../collectors/headless.js";
 import type { Collector } from "../collectors/types.js";
 import { normalizeText } from "../core/normalize.js";
-import { mergeEditais } from "../core/dedupe.js";
+import { mergeEditais, primaryKey, secondaryKey } from "../core/dedupe.js";
 import { isRecent } from "../core/recency.js";
 import { buildMeta, decidePublish, type PublishDecision, type SourceResult } from "../core/publish.js";
 import { editalSchema, metaSchema } from "../core/schema.js";
@@ -282,7 +282,14 @@ async function runUnlocked(event: PipelineEvent, deps: PipelineDeps): Promise<Pi
   // Dedupe against the store (the store holds every edital ever seen; the site gets the recent ones).
   const stored = await deps.items.loadAll();
   const storedById = new Map(stored.map((s) => [s.edital.id, s]));
-  let merged = mergeEditais(stored.map((s) => s.edital), incoming);
+  // The store is not the only memory of what the site serves. When it lacks an item the site still serves
+  // (new or wrong table, lost rows), that item is seeded from the served editais.json, so a successful run
+  // can never publish fewer items than the site had unless they left the 30 day window. Sample data is not
+  // evidence and is never carried into a real publication.
+  const known = new Set(stored.flatMap((s) => [s.edital.id, primaryKey(s.edital), secondaryKey(s.edital)]));
+  const seeded = prevMeta?.sample === true ? [] : prevSet.filter((e) => ![e.id, primaryKey(e), secondaryKey(e)].some((k) => k !== null && known.has(k)));
+  if (seeded.length > 0) log("store seeded from served editais.json", { count: seeded.length });
+  let merged = mergeEditais([...stored.map((s) => s.edital), ...seeded], incoming);
   if (inbox) merged = applyClassification(merged, inbox.classifyFiles);
 
   let conflicts = 0;
