@@ -5,3 +5,4 @@ cdk.out
 test-results
 playwright-report
 .agents/
+e2e-screenshots
