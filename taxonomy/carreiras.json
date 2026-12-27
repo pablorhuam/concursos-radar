@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "carreiras": [
+    { "id": "juridica", "nome": "Jurídica", "sinonimos": ["juiz", "magistratura", "promotor", "procurador", "defensor", "defensoria", "oficial de justica", "analista judiciario", "tecnico judiciario", "advogado", "assessor juridico", "analista juridico", "juridico"] },
+    { "id": "policial-seguranca", "nome": "Policial e segurança", "sinonimos": ["policial", "delegado", "agente penitenciario", "policia penal", "guarda municipal", "guarda civil", "escrivao", "investigador", "perito criminal", "perito oficial", "agente de transito", "vigilante"] },
+    { "id": "militar-forcas-armadas", "nome": "Militar e Forças Armadas", "sinonimos": ["forcas armadas", "exercito", "marinha", "aeronautica", "soldado", "cadete", "sargento", "oficial temporario", "bombeiro", "militar"] },
+    { "id": "fiscal-tributaria", "nome": "Fiscal e tributária", "sinonimos": ["auditor fiscal", "auditor de tributos", "fiscal de tributos", "fiscal tributario", "agente fiscal", "analista tributario", "fiscal de rendas", "fiscal sanitario", "auditor da receita", "tributario", "tributos"] },
+    { "id": "controle-auditoria", "nome": "Controle e auditoria", "sinonimos": ["auditor", "controle interno", "controle externo", "controlador", "auditoria"] },
+    { "id": "saude", "nome": "Saúde", "sinonimos": ["medico", "enfermeiro", "enfermagem", "odontologo", "cirurgiao dentista", "dentista", "farmaceutico", "fisioterapeuta", "psicologo", "nutricionista", "agente comunitario de saude", "biomedico", "fonoaudiologo", "terapeuta ocupacional", "veterinario", "tecnico em radiologia", "saude"] },
+    { "id": "educacao-magisterio", "nome": "Educação e magistério", "sinonimos": ["professor", "pedagogo", "docente", "magisterio", "orientador educacional", "coordenador pedagogico", "supervisor escolar", "educador", "inspetor de alunos"] },
+    { "id": "tecnologia-informacao", "nome": "Tecnologia da informação", "sinonimos": ["tecnologia da informacao", "analista de sistemas", "analista de ti", "tecnico de ti", "desenvolvedor", "programador", "informatica", "ciencia de dados", "seguranca da informacao", "infraestrutura de ti"] },
+    { "id": "engenharia-arquitetura", "nome": "Engenharia e arquitetura", "sinonimos": ["engenheiro", "engenharia", "arquiteto", "arquitetura", "agronomo", "topografo", "geologo", "tecnico em edificacoes", "urbanista"] },
+    { "id": "bancaria", "nome": "Bancária", "sinonimos": ["tecnico bancario", "escriturario", "caixa bancario", "bancario", "agente comercial"] },
+    { "id": "legislativa", "nome": "Legislativa", "sinonimos": ["analista legislativo", "consultor legislativo", "tecnico legislativo", "assistente legislativo", "taquigrafo", "legislativo"] },
+    { "id": "administrativa", "nome": "Administrativa", "sinonimos": ["assistente administrativo", "auxiliar administrativo", "analista administrativo", "tecnico administrativo", "agente administrativo", "administrador", "auxiliar de servicos", "secretario", "recepcionista", "administrativo"] },
+    { "id": "outras", "nome": "Outras", "sinonimos": [] }
+  ]
+}
