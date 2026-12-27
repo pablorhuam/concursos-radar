@@ -280,7 +280,14 @@ export async function runPipeline(event: PipelineEvent, deps: PipelineDeps): Pro
 
   // Sources that did not run keep their last known status.
   const sources: Record<string, SourceStatus> = { ...(prevMeta?.sources ?? {}), ...decision.sourceStatus, ...extraStatus };
-  const meta: Meta = { ...buildMeta(decision, now, prevMeta?.lastSuccessAt ?? null, false), sources };
+  // When nothing is published the served editais.json stays as it was, so meta must keep describing it:
+  // sample data stays labelled as sample (a run with no data must never turn sample data into "real").
+  const keepSample = !decision.publish && prevMeta?.sample === true;
+  const meta: Meta = {
+    ...buildMeta(decision, now, prevMeta?.lastSuccessAt ?? null, keepSample),
+    sources,
+    ...(keepSample && prevMeta?.banner ? { banner: prevMeta.banner } : {}),
+  };
 
   if (decision.publish) {
     await publishAtomic(deps.objects, decision.editais, meta, now);

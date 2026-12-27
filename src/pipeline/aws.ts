@@ -78,6 +78,9 @@ export class S3ObjectStore implements ObjectStore {
 }
 
 /** Table layout: partition key "id" (S); attributes "hash" (S) and "data" (S, JSON of the edital). */
+/** Stored items expire from DynamoDB after 120 days (TTL attribute `ttl`, enabled by the IaC). */
+export const ITEM_TTL_SECONDS = 120 * 86_400;
+
 export class DynamoItemStore implements ItemStore {
   constructor(
     private readonly client: DynamoDBDocumentClient,
@@ -99,7 +102,7 @@ export class DynamoItemStore implements ItemStore {
   }
 
   async upsert(edital: Edital, hash: string, expectedHash: string | null): Promise<UpsertResult> {
-    const base = { TableName: this.table, Item: { id: edital.id, hash, data: JSON.stringify(edital) } };
+    const base = { TableName: this.table, Item: { id: edital.id, hash, data: JSON.stringify(edital), ttl: Math.floor(Date.now() / 1000) + ITEM_TTL_SECONDS } };
     try {
       if (expectedHash === null) {
         await this.client.send(new PutCommand({ ...base, ConditionExpression: "attribute_not_exists(id)" }));

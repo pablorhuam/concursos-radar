@@ -11,7 +11,7 @@ test.describe("lista", () => {
     await expect(cards(page)).toHaveCount(VISIBLE_ORGAOS.length);
     for (const o of VISIBLE_ORGAOS) await expect(page.getByRole("heading", { name: o })).toBeVisible();
     for (const o of HIDDEN_ORGAOS) await expect(page.getByText(o)).toHaveCount(0);
-    await expect(page.locator("#updated")).toHaveText(/^Atualizado em \d{2}\/\d{2} \d{2}:\d{2} \(horario de Brasilia\)$/);
+    await expect(page.locator("#updated")).toHaveText(/^Atualizado em \d{2}\/\d{2} \d{2}:\d{2} \(horário de Brasília\)$/);
     await expect(page.getByText("Agregador informativo, confira no edital oficial")).toBeVisible();
     await expect(page.locator("#count")).toHaveText("6 concursos encontrados");
     await expect(page.locator("#lista")).toHaveAttribute("aria-busy", "false");
@@ -29,7 +29,7 @@ test.describe("lista", () => {
     const first = cards(page).first();
     const ate = makeEditais(now)[0]!.inscricoesAte!;
     const [, mm, dd] = ate.split("-");
-    await expect(first.getByText(`Inscricoes ate ${dd}/${mm}`)).toBeVisible();
+    await expect(first.getByText(`Inscrições até ${dd}/${mm}`)).toBeVisible();
     await expect(first.getByText("Novo", { exact: true })).toBeVisible();
     await expect(first.getByText("Tecnologia da informação")).toBeVisible();
     await expect(first.getByText("Banca Cebraspe, 40 vagas")).toBeVisible();
@@ -214,10 +214,10 @@ test.describe("estados", () => {
 
   test("sample state: banner says the data is not real", async ({ page, serve }) => {
     const now = new Date();
-    await serve({ meta: makeMeta(now, { sample: true, banner: "DADOS DE AMOSTRA: os itens abaixo sao ficticios e nao representam editais reais." }) });
+    await serve({ meta: makeMeta(now, { sample: true, banner: "DADOS DE AMOSTRA: os itens abaixo são fictícios e não representam editais reais." }) });
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Dados de amostra, nao sao editais reais" })).toBeVisible();
-    await expect(page.getByText("os itens abaixo sao ficticios")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Dados de amostra, não são editais reais" })).toBeVisible();
+    await expect(page.getByText("os itens abaixo são fictícios")).toBeVisible();
   });
 });
 

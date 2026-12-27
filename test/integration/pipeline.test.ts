@@ -238,3 +238,48 @@ describe("pipeline integration", () => {
     expect(served(objects)).toHaveLength(1);
   });
 });
+
+describe("preview sample data survives runs with no data", () => {
+  it("an empty or total-failure run never overwrites sample editais.json and keeps meta.sample=true with its banner", async () => {
+    const { buildSampleData, SAMPLE_BANNER } = await import("../../scripts/build-sample-data.js");
+    const sample = buildSampleData(NOW);
+    const objects = new MemoryObjectStore();
+    const enc = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
+    await objects.put(EDITAIS_KEY, enc({ editais: sample.editais }), { contentType: "application/json", cacheControl: "public, max-age=60" });
+    await objects.put(META_KEY, enc(sample.meta), { contentType: "application/json", cacheControl: "public, max-age=60" });
+    const before = Buffer.from(objects.files.get(EDITAIS_KEY)?.body ?? new Uint8Array());
+    expect(before.length).toBeGreaterThan(0);
+
+    // Preview configuration: no collectors, no dispatch (nothing configured), and a collector returning an empty set.
+    const configs: Collector[][] = [[], [source("dou", () => [])]];
+    for (const collectors of configs) {
+      for (const event of [{ mode: "collect" }, { mode: "ingest" }] as const) {
+        const items = new MemoryItemStore();
+        const summary = await runPipeline(event, { objects, items, collectors, now: () => NOW, sleep: async () => undefined });
+        expect(summary.published).toBe(false);
+        const after = Buffer.from(objects.files.get(EDITAIS_KEY)?.body ?? new Uint8Array());
+        expect(after.equals(before)).toBe(true);
+        const m = meta(objects);
+        expect(m.sample).toBe(true);
+        expect(m.banner).toBe(SAMPLE_BANNER);
+      }
+    }
+    expect(objects.copies).toHaveLength(0);
+  });
+
+  it("real data published later replaces the sample and clears the sample flag", async () => {
+    const { buildSampleData } = await import("../../scripts/build-sample-data.js");
+    const sample = buildSampleData(NOW);
+    const objects = new MemoryObjectStore();
+    const enc = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
+    await objects.put(EDITAIS_KEY, enc({ editais: sample.editais }), { contentType: "application/json", cacheControl: "x" });
+    await objects.put(META_KEY, enc(sample.meta), { contentType: "application/json", cacheControl: "x" });
+    const summary = await runPipeline(
+      { mode: "collect" },
+      { objects, items: new MemoryItemStore(), collectors: [source("dou", () => [mk()])], now: () => NOW, sleep: async () => undefined },
+    );
+    expect(summary.published).toBe(true);
+    expect(meta(objects).sample).toBe(false);
+    expect(meta(objects).banner).toBeUndefined();
+  });
+});

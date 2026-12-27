@@ -1,0 +1,35 @@
+{
+  "Resources": {
+    "Bad0": {
+      "Type": "AWS::WAFv2::WebACL",
+      "Properties": {}
+    },
+    "Bad1": {
+      "Type": "AWS::EC2::NatGateway",
+      "Properties": {}
+    },
+    "Bad2": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {}
+    },
+    "Bad3": {
+      "Type": "AWS::RDS::DBInstance",
+      "Properties": {}
+    },
+    "Bad4": {
+      "Type": "AWS::ApiGateway::RestApi",
+      "Properties": {}
+    },
+    "Bad5": {
+      "Type": "AWS::ApiGatewayV2::Api",
+      "Properties": {}
+    },
+    "Bad6": {
+      "Type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "Properties": {}
+    },
+    "Ok": {
+      "Type": "AWS::S3::Bucket"
+    }
+  }
+}

@@ -112,7 +112,7 @@ function renderError(err: unknown): void {
 function renderBanners(meta: Meta): void {
   const banners: HTMLElement[] = [];
   if (meta.sample) {
-    const body = el("div", { class: "notice-box sample" }, el("h3", {}, "Dados de amostra, nao sao editais reais"));
+    const body = el("div", { class: "notice-box sample" }, el("h3", {}, "Dados de amostra, não são editais reais"));
     if (meta.banner) body.append(el("p", {}, meta.banner));
     banners.push(body);
   }
@@ -184,7 +184,7 @@ function prazoBlock(e: Edital): HTMLElement {
     { class: urgent ? "prazo urgent" : "prazo" },
     el("p", { class: "prazo-dias" }, el("span", { class: "n" }, big), " ", el("span", { class: "u" }, unit)),
     el("div", { class: "rail", "aria-hidden": "true" }, fill),
-    el("p", { class: "prazo-data" }, `Inscricoes ate ${formatDM(e.inscricoesAte)}`),
+    el("p", { class: "prazo-data" }, `Inscrições até ${formatDM(e.inscricoesAte)}`),
   );
 }
 

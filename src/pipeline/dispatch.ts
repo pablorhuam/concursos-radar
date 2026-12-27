@@ -11,6 +11,8 @@ export interface DispatchOptions {
   /** owner/repo of the repository that holds collect-headless.yml. */
   repository: string;
   ref?: string;
+  /** workflow_dispatch inputs (strings only), e.g. the bucket and function the workflow must use. */
+  inputs?: Record<string, string>;
   secrets: SecretReader;
   fetchImpl?: typeof fetch;
 }
@@ -45,7 +47,7 @@ export async function dispatchHeadlessWorkflow(opts: DispatchOptions): Promise<D
         "User-Agent": "concursos-radar/1.0 (+https://github.com/pablorhuam/concursos-radar)",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ ref: opts.ref ?? "main" }),
+      body: JSON.stringify({ ref: opts.ref ?? "main", ...(opts.inputs ? { inputs: opts.inputs } : {}) }),
     });
     // workflow_dispatch answers 204 No Content on success.
     if (res.status === 204) return { status: "dispatched" };

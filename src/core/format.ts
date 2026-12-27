@@ -13,12 +13,12 @@ const formatter = new Intl.DateTimeFormat("pt-BR", {
   hourCycle: "h23",
 });
 
-/** "Atualizado em dd/mm hh:mm (horario de Brasilia)". The label text is the owner's literal wording. */
+/** "Atualizado em dd/mm hh:mm (horário de Brasília)". The label text is the owner's literal wording. */
 export function formatAtualizadoEm(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) throw new RangeError(`invalid date: ${iso}`);
   const parts = Object.fromEntries(formatter.formatToParts(d).map((p) => [p.type, p.value]));
-  return `Atualizado em ${parts["day"]}/${parts["month"]} ${parts["hour"]}:${parts["minute"]} (horario de Brasilia)`;
+  return `Atualizado em ${parts["day"]}/${parts["month"]} ${parts["hour"]}:${parts["minute"]} (horário de Brasília)`;
 }
 
 /**

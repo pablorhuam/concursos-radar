@@ -9,7 +9,7 @@ test.describe("capturas de tela (e2e-screenshots/, ignorado pelo git)", () => {
     const p = info.project.name;
     const shot = async (name: string) => { await page.waitForTimeout(250); return page.screenshot({ path: `${dir}/${p}-${name}.png`, fullPage: false }); };
     const now = new Date();
-    await serve({ meta: makeMeta(now, { sample: true, banner: "DADOS DE AMOSTRA: os itens abaixo sao ficticios e nao representam editais reais.", lastSuccessAt: new Date(now.getTime() - 14 * 3_600_000).toISOString() }) });
+    await serve({ meta: makeMeta(now, { sample: true, banner: "DADOS DE AMOSTRA: os itens abaixo são fictícios e não representam editais reais.", lastSuccessAt: new Date(now.getTime() - 14 * 3_600_000).toISOString() }) });
     await page.goto("/");
     await expect(page.locator("#lista > li.card").first()).toBeVisible();
     await shot("1-lista-amostra-desatualizado");

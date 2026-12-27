@@ -60,6 +60,21 @@ describe("dispatchHeadlessWorkflow", () => {
     expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ ref: "main" });
   });
 
+  it("sends the bucket and function as workflow_dispatch inputs (collect-headless.yml reads them)", async () => {
+    let body = "";
+    await dispatchHeadlessWorkflow({
+      ...base,
+      tokenParamName: "/p",
+      inputs: { bucket: "b-123", function: "fn-1" },
+      secrets: { getSecret: async () => "ghp_fake_for_test" },
+      fetchImpl: async (_u, init) => {
+        body = String(init?.body);
+        return new Response(null, { status: 204 });
+      },
+    });
+    expect(JSON.parse(body)).toEqual({ ref: "main", inputs: { bucket: "b-123", function: "fn-1" } });
+  });
+
   it("reports failure on HTTP errors without leaking the token in the reason", async () => {
     const r = await dispatchHeadlessWorkflow({
       ...base,

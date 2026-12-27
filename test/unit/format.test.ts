@@ -3,13 +3,13 @@ import { formatAtualizadoEm, isStale } from "../../src/core/format.js";
 
 describe("formatAtualizadoEm", () => {
   it("formats in America/Sao_Paulo", () => {
-    expect(formatAtualizadoEm("2025-03-05T17:07:00Z")).toBe("Atualizado em 05/03 14:07 (horario de Brasilia)");
+    expect(formatAtualizadoEm("2025-03-05T17:07:00Z")).toBe("Atualizado em 05/03 14:07 (horário de Brasília)");
   });
   it("crosses midnight backwards", () => {
-    expect(formatAtualizadoEm("2025-01-01T02:05:00Z")).toBe("Atualizado em 31/12 23:05 (horario de Brasilia)");
+    expect(formatAtualizadoEm("2025-01-01T02:05:00Z")).toBe("Atualizado em 31/12 23:05 (horário de Brasília)");
   });
   it("uses 24h clock at midnight", () => {
-    expect(formatAtualizadoEm("2025-03-05T03:00:00Z")).toBe("Atualizado em 05/03 00:00 (horario de Brasilia)");
+    expect(formatAtualizadoEm("2025-03-05T03:00:00Z")).toBe("Atualizado em 05/03 00:00 (horário de Brasília)");
   });
   it("rejects invalid input", () => {
     expect(() => formatAtualizadoEm("nope")).toThrow(RangeError);

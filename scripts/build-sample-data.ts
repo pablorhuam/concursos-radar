@@ -7,7 +7,7 @@ import { editalSchema, metaSchema } from "../src/core/schema.js";
 import type { Edital, Meta } from "../src/core/types.js";
 import { buildMeta, type PublishDecision } from "../src/core/publish.js";
 
-export const SAMPLE_BANNER = "DADOS DE AMOSTRA: os itens abaixo sao ficticios e nao representam editais reais.";
+export const SAMPLE_BANNER = "DADOS DE AMOSTRA: os itens abaixo são fictícios e não representam editais reais.";
 
 interface SampleSpec {
   orgao: string;
@@ -43,7 +43,7 @@ export function buildSampleData(now: Date): { editais: Edital[]; meta: Meta } {
       orgao: `${s.orgao} (AMOSTRA)`,
       esfera: s.esfera,
       uf: s.uf,
-      titulo: `AMOSTRA: Concurso ficticio ${String(i + 1).padStart(2, "0")}/2025`,
+      titulo: `AMOSTRA: Concurso fictício ${String(i + 1).padStart(2, "0")}/2025`,
       ...(s.banca ? { banca: s.banca } : {}),
       publicadoEm: day(-(i * 3 + 1)),
       inscricoesAte: day(20 - i),

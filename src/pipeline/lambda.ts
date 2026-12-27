@@ -45,14 +45,31 @@ export async function handler(raw: unknown): Promise<PipelineSummary> {
         dispatchHeadlessWorkflow({
           tokenParamName: process.env["HEADLESS_TOKEN_PARAM"],
           repository: process.env["GITHUB_REPOSITORY"] ?? "",
+          inputs: { bucket: required("SITE_BUCKET"), function: process.env["AWS_LAMBDA_FUNCTION_NAME"] ?? "" },
           secrets: new SsmSecretReader(new SSMClient({})),
         })
     : undefined;
-  return runPipeline(event, {
+  const summary = await runPipeline(event, {
     objects,
     items,
     collectors,
     ...(dispatch ? { dispatch } : {}),
     log: (message, fields) => console.log(JSON.stringify({ message, ...fields })),
   });
+  if (summary.published) console.log(JSON.stringify(successMetric()));
+  return summary;
+}
+
+export const METRIC_NAMESPACE = "ConcursosRadar";
+export const METRIC_PUBLISH_SUCCESS = "PublishSuccess";
+
+/** CloudWatch Embedded Metric Format line: counts one successful publish (read by the "no success in 13h" alarm). */
+export function successMetric(): Record<string, unknown> {
+  return {
+    _aws: {
+      Timestamp: Date.now(),
+      CloudWatchMetrics: [{ Namespace: METRIC_NAMESPACE, Dimensions: [[]], Metrics: [{ Name: METRIC_PUBLISH_SUCCESS, Unit: "Count" }] }],
+    },
+    [METRIC_PUBLISH_SUCCESS]: 1,
+  };
 }

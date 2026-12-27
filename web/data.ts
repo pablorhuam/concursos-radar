@@ -19,13 +19,13 @@ export class LoadError extends Error {
 
 export function parseEditaisFile(json: unknown): Edital[] {
   const parsed = editaisFileSchema.safeParse(json);
-  if (!parsed.success) throw new LoadError("formato", "editais.json invalido");
+  if (!parsed.success) throw new LoadError("formato", "editais.json inválido");
   return Array.isArray(parsed.data) ? parsed.data : parsed.data.editais;
 }
 
 export function parseMeta(json: unknown): Meta {
   const parsed = metaSchema.safeParse(json);
-  if (!parsed.success) throw new LoadError("formato", "meta.json invalido");
+  if (!parsed.success) throw new LoadError("formato", "meta.json inválido");
   return parsed.data;
 }
 
