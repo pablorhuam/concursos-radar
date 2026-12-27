@@ -1,93 +1,109 @@
 # Runbook
 
-Operational steps for deploying and running concursos-radar. Region is always us-east-1. No account id, ARN or secret value is stored in this repository; the commands below read them from your AWS session or from stack outputs.
+Passos operacionais do concursos-radar. A região é sempre us-east-1. Nenhum id de conta, ARN ou valor de segredo fica neste repositório: os comandos leem esses dados da sua sessão AWS ou das saídas das stacks.
 
-## 1. Names
+## 1. Nomes
 
-| Kind | Name |
+| Tipo | Nome |
 |---|---|
-| Preview stack | `concursos-radar-preview` |
-| Production stack | `concursos-radar-prod` |
-| Shared stack (OIDC provider and the two GitHub roles) | `concursos-radar-github` |
-| Pipeline Lambda | `concursos-radar-<stage>-pipeline` |
-| DynamoDB table | `concursos-radar-<stage>-items` |
-| EventBridge Scheduler schedule | `concursos-radar-<stage>-every-6h`, `rate(6 hours)` |
-| Preview deploy role | `concursos-radar-github-preview-deploy` |
-| Collect role | `concursos-radar-github-collect` |
-| Budget (prod, only with alert e-mail) | `concursos-radar-monthly-usd-5` |
-| Custom metric | namespace `ConcursosRadar`, name `PublishSuccess` |
-| Stack outputs | `SiteUrl`, `SiteBucketName`, `PipelineFunctionName`, `DispatchTokenParameterName`; shared stack: `PreviewDeployRoleArn`, `CollectRoleArn` |
+| Stack de preview | `concursos-radar-preview` |
+| Stack de produção | `concursos-radar-prod` |
+| Stack compartilhada (provedor OIDC e as duas roles do GitHub) | `concursos-radar-github` |
+| Lambda do pipeline | `concursos-radar-<stage>-pipeline` (preview: `concursos-radar-preview-pipeline`) |
+| Tabela DynamoDB | `concursos-radar-<stage>-items` (inclui o item de lock `lock#pipeline`) |
+| Schedule do EventBridge Scheduler | `concursos-radar-<stage>-every-6h`, `rate(6 hours)` |
+| Role de deploy do preview | `concursos-radar-github-preview-deploy` |
+| Role de coleta | `concursos-radar-github-collect` |
+| Budget (produção, só com e-mail de alerta) | `concursos-radar-monthly-usd-5` |
+| Métrica customizada | namespace `ConcursosRadar`, nome `PublishSuccess` |
+| Saídas das stacks | `SiteUrl`, `SiteBucketName`, `PipelineFunctionName`, `DispatchTokenParameterName`; stack compartilhada: `PreviewDeployRoleArn`, `CollectRoleArn` |
 
-## 2. GitHub secrets, variables and SSM parameter (exact names)
+Preview implantado: `SiteUrl` https://defla2kt876fq.cloudfront.net (URL pública, não é segredo). O provedor OIDC da conta foi reutilizado, não recriado. Os dados de amostra foram semeados com `npm run seed:sample`.
 
-Check each name one by one against the repository settings before running a workflow. A name that differs by one character makes the workflow skip with a notice instead of failing.
+## 2. Secrets, variáveis e parâmetro SSM (nomes exatos)
 
-| Where | Name | Used by | Value |
+Antes de rodar qualquer workflow, confira um a um os nomes abaixo contra as configurações do repositório e registre a conferência. Nome divergente por um caractere faz o workflow ser ignorado com um aviso, e não falhar.
+
+| Onde | Nome | Usado por | Valor |
 |---|---|---|---|
-| Actions secret | `KIRO_API_KEY` | `collect-headless.yml`, `pr-review.yml` | Kiro API key. Only the owner pastes it. |
-| Actions variable | `AWS_PREVIEW_ROLE_ARN` | `preview-deploy.yml` | Stack output `PreviewDeployRoleArn` of `concursos-radar-github`. |
-| Actions variable | `AWS_COLLECT_ROLE_ARN` | `collect-headless.yml` | Stack output `CollectRoleArn` of `concursos-radar-github`. |
-| SSM SecureString parameter | `/concursos-radar/prod/github-dispatch-token` | pipeline Lambda (prod) | Fine-grained GitHub token limited to this repository with Actions: read and write. The IaC never creates or stores the value. |
-| SSM SecureString parameter (optional) | `/concursos-radar/preview/github-dispatch-token` | pipeline Lambda (preview), only if the preview is deployed with `-c headlessDispatch.preview=true` | Same kind of token. |
+| Secret do Actions | `KIRO_API_KEY` | `collect-headless.yml`, `pr-review.yml` | Chave de API do Kiro. Só o dono cola. |
+| Variável do Actions | `AWS_PREVIEW_ROLE_ARN` | `preview-deploy.yml` | Saída `PreviewDeployRoleArn` de `concursos-radar-github`. |
+| Variável do Actions | `AWS_COLLECT_ROLE_ARN` | `collect-headless.yml` | Saída `CollectRoleArn` de `concursos-radar-github`. |
+| Parâmetro SSM SecureString | `/concursos-radar/prod/github-dispatch-token` | Lambda do pipeline (produção) | Token fino do GitHub limitado a este repositório, com Actions: leitura e escrita. A IaC nunca cria nem guarda o valor. |
+| Parâmetro SSM SecureString (opcional) | `/concursos-radar/preview/github-dispatch-token` | Lambda do pipeline (preview), só se o preview for implantado com `-c headlessDispatch.preview=true` | Mesmo tipo de token. |
 
-The pipeline Lambda has `ssm:GetParameter` on its own parameter name only. Without the parameter or its value, the headless source is recorded as skipped in `meta.json` and the run continues.
+A Lambda só tem `ssm:GetParameter` no nome do próprio parâmetro. Sem o parâmetro ou o valor, a fonte headless fica "ignorado" em `meta.json` e a execução segue.
 
-Context values passed on the CLI, never committed: `githubOidcProviderArn` (existing GitHub OIDC provider; when absent the shared stack creates one), `alertEmail` (or env `ALERT_EMAIL`), `douUrlTemplate`, `reservedConcurrency`, `headlessDispatch.preview`, `headlessDispatch.prod`.
+Rotação do token de dispatch: crie um token novo com o mesmo escopo, grave-o no parâmetro com `--overwrite`, rode a coleta manual (seção 6) para confirmar e revogue o token antigo no GitHub.
 
-## 3. First-time setup (owner or architect, once)
+Valores de contexto passados na linha de comando, nunca commitados: `githubOidcProviderArn` (provedor OIDC existente; sem ele a stack compartilhada cria um), `alertEmail` (ou a variável de ambiente `ALERT_EMAIL`), `douUrlTemplate`, `reservedConcurrency`, `headlessDispatch.preview`, `headlessDispatch.prod`.
 
-1. `npx cdk bootstrap` for the account and us-east-1 (uses your AWS session, `CDK_DEFAULT_ACCOUNT` and `CDK_DEFAULT_REGION` come from the CLI).
-2. Check whether the account already has an OIDC provider for `token.actions.githubusercontent.com`. An account can have only one.
-3. Deploy the shared stack: `npx cdk deploy concursos-radar-github` and, when a provider exists, add `-c githubOidcProviderArn=<arn>`.
-4. Copy the two role ARNs from the outputs into the repository variables `AWS_PREVIEW_ROLE_ARN` and `AWS_COLLECT_ROLE_ARN`.
-5. Paste `KIRO_API_KEY` as an Actions secret.
-6. If the account has a low Lambda concurrency quota and the deploy fails on reserved concurrency, deploy with `-c reservedConcurrency=-1` (omits the reservation).
+## 3. Primeira configuração (dono ou arquiteto, uma vez)
+
+1. `npx cdk bootstrap` para a conta e a região us-east-1 (usa sua sessão AWS; `CDK_DEFAULT_ACCOUNT` e `CDK_DEFAULT_REGION` vêm da CLI).
+2. Confira se a conta já tem provedor OIDC para `token.actions.githubusercontent.com`. Uma conta só pode ter um.
+3. Implante a stack compartilhada: `npx cdk deploy concursos-radar-github` e, quando já existir provedor, acrescente `-c githubOidcProviderArn=<arn>`.
+4. Copie os dois ARNs das saídas para as variáveis `AWS_PREVIEW_ROLE_ARN` e `AWS_COLLECT_ROLE_ARN`.
+5. Cole `KIRO_API_KEY` como secret do Actions.
+6. Concorrência: a reserva da Lambda fica desligada por padrão, porque contas com a cota padrão de 10 execuções simultâneas rejeitam qualquer reserva ("decreases account's UnreservedConcurrentExecution below its minimum value of [10]"). Só use `-c reservedConcurrency=<número positivo>` depois de pedir aumento de cota. Execuções sobrepostas são evitadas pelo lock no DynamoDB (seção 9).
 
 ## 4. Preview
 
-Every push to `feat/**` and every pull request runs `.github/workflows/preview-deploy.yml`: build, `cdk deploy concursos-radar-preview`, seed sample data, Playwright smoke against the CloudFront URL. The URL is printed in the job summary and in the stack output `SiteUrl`. There is one preview stack, so the page always shows the last deployed branch.
+Todo push em `feat/**` e todo pull request roda `.github/workflows/preview-deploy.yml`: build, `cdk deploy concursos-radar-preview`, semeadura de amostra e smoke do Playwright contra a URL do CloudFront. A URL aparece no resumo do job e na saída `SiteUrl`. Há uma stack de preview só, então a página mostra a última branch implantada.
 
-Sample data: the preview serves `editais.json` and `meta.json` with `sample=true` and the banner "DADOS DE AMOSTRA". The workflow runs `scripts/seed-sample.ts`, which writes them only when neither file exists. To do it by hand:
+Smoke manual contra o preview:
 
 ```
-SITE_BUCKET=<SiteBucketName output> npm run seed:sample          # skips when data exists
-SITE_BUCKET=<SiteBucketName output> npm run seed:sample -- --force
+PREVIEW_URL=<SiteUrl> EXPECT_SAMPLE=true npm run test:preview
 ```
 
-Equivalent with the AWS CLI: `npm run sample:data` writes `dist/sample/editais.json` and `dist/sample/meta.json`; copy both with `aws s3 cp <file> s3://<bucket>/<name> --content-type "application/json; charset=utf-8" --cache-control "public, max-age=60"`.
+O smoke confere que `index.html` declara `link rel=icon` para `/favicon.svg` e `apple-touch-icon`, pede os dois arquivos explicitamente (status 200 e content-type), registra MÉTODO URL STATUS e exige zero erros de console e de rede. Também grava capturas de tela em `preview-screenshots/` (ignorada pelo git). Com `EXPECT_SAMPLE=true`, confere os dados de amostra; sem ele, as checagens que dependem de dados reais não rodam.
 
-The preview does not dispatch the headless workflow. The 6-hour schedule still runs the Lambda, but a run with no data never publishes: `editais.json` stays byte for byte and `meta.json` keeps `sample=true` and its banner (test: "an empty or total-failure run never overwrites sample editais.json"). CloudFront caches the two data files for 5 minutes.
+Dados de amostra: o preview serve `editais.json` e `meta.json` com `sample=true` e o banner "DADOS DE AMOSTRA". O workflow roda `scripts/seed-sample.ts`, que só grava quando nenhum dos dois arquivos existe. À mão:
 
-## 5. Production (manual, not run by CI)
+```
+SITE_BUCKET=<saída SiteBucketName> npm run seed:sample          # não faz nada se já houver dados
+SITE_BUCKET=<saída SiteBucketName> npm run seed:sample -- --force
+```
 
-Owner: the repository owner. CI never deploys production.
+O preview não dispara o workflow headless. A agenda de 6 horas ainda roda a Lambda, mas uma execução sem dados nunca publica: `editais.json` fica byte a byte e `meta.json` mantém `sample=true` e o banner. O CloudFront guarda os dois arquivos de dados por 5 minutos.
 
-1. `git checkout main && git pull`, then `npm ci && npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run synth && npm run check:iac-rules`.
-2. Create the dispatch token parameter (SecureString) named `/concursos-radar/prod/github-dispatch-token`, once.
-3. `npx cdk diff concursos-radar-prod`, read it, then `npx cdk deploy concursos-radar-prod -c alertEmail=<e-mail>`. The alert e-mail creates the SNS subscription and the USD 5 monthly budget; confirm the subscription e-mail from AWS.
-4. Seed nothing in production. The first successful headless run publishes the first real data. Until then the page shows an empty state.
-5. Confirm the publication: open stack output `SiteUrl`; `curl -sI <SiteUrl>/meta.json` answers 200; the page header shows "Atualizado em dd/mm hh:mm (horário de Brasília)" after the first run; the metric `ConcursosRadar/PublishSuccess` has a datapoint.
-6. Rollback: redeploy the previous commit with the same command. Data rollback: copy a previous published set back, `aws s3 cp s3://<bucket>/versions/<timestamp>/editais.json s3://<bucket>/editais.json` and the same for `meta.json`. Versioned copies expire after 30 days.
+## 5. Produção (manual, não roda na CI)
 
-## 6. Manual collection run
+Responsável: o dono do repositório. A CI nunca implanta produção. Esta seção está documentada e não foi executada.
 
-1. Actions tab, workflow "Collect with Kiro headless", Run workflow, fill `bucket` (output `SiteBucketName`) and `function` (output `PipelineFunctionName`) of production. Only the default branch is trusted by the collect role.
-2. Without `KIRO_API_KEY`, the variable, or valid inputs, the workflow ends green with the notice "headless skipped" and touches no data.
-3. On success the candidates are uploaded to `inbox/editais-<utc time>.json` and the Lambda is invoked with `{"mode":"ingest"}`. When the Kiro run fails, the Lambda is invoked with `{"mode":"ingest","headlessError":"..."}` and the previous data stays.
+1. `git checkout main && git pull`, depois `npm ci && npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run synth && npm run check:iac-rules`.
+2. Crie o parâmetro SecureString `/concursos-radar/prod/github-dispatch-token`, uma vez.
+3. `npx cdk diff concursos-radar-prod`, leia o resultado e então `npx cdk deploy concursos-radar-prod -c alertEmail=<e-mail>`. O e-mail cria a assinatura SNS e o orçamento mensal de US$ 5; confirme a assinatura no e-mail da AWS.
+4. Não semeie nada em produção. A primeira execução headless bem-sucedida publica os primeiros dados reais. Até lá a página mostra o estado vazio.
+5. Confirme a publicação: abra a saída `SiteUrl`; `curl -sI <SiteUrl>/meta.json` responde 200; o cabeçalho da página mostra "Atualizado em dd/mm hh:mm (horário de Brasília)" depois da primeira execução; a métrica `ConcursosRadar/PublishSuccess` tem um ponto de dados.
+6. Rollback de código: reimplante o commit anterior com o mesmo comando. Rollback de dados: copie um conjunto anterior de volta, `aws s3 cp s3://<bucket>/versions/<timestamp>/editais.json s3://<bucket>/editais.json` e o mesmo para `meta.json`. As cópias versionadas expiram em 30 dias.
 
-## 7. DOU collector
+## 6. Execução manual da coleta
 
-The public Diário Oficial site answers `Disallow: /` in robots.txt, so the deterministic DOU collector is off: the Lambda has no `DOU_URL_TEMPLATE`. Kiro headless web search is the primary source. Turn the collector on only with an authorized endpoint (for example an INLABS account the owner holds): deploy with `-c douUrlTemplate=<url containing {day}>`.
+1. Aba Actions, workflow "Collect with Kiro headless", Run workflow, preencha `bucket` (saída `SiteBucketName`) e `function` (saída `PipelineFunctionName`) de produção. A role de coleta só confia na branch padrão.
+2. Sem `KIRO_API_KEY`, sem a variável ou com entradas inválidas, o workflow termina verde com o aviso "headless skipped" e não toca nos dados.
+3. Em caso de sucesso, os candidatos vão para `inbox/editais-<hora utc>.json` e a Lambda é invocada com `{"mode":"ingest"}`. Se o Kiro falhar, a Lambda é invocada com `{"mode":"ingest","headlessError":"..."}` e os dados anteriores permanecem.
 
-## 8. When an alarm fires
+A execução real do Kiro headless não foi comprovada. A primeira execução manual é o teste real: confira o log do workflow, o objeto em `inbox/` e `meta.json` `sources.headless`.
 
-All alarms notify the SNS topic of the stack (subscribed only when `alertEmail` was given).
+## 7. Coletor do DOU
 
-| Alarm | Meaning | First look |
+O site público do Diário Oficial responde `Disallow: /` no robots.txt do in.gov.br, e o INLABS exige conta autorizada. Por isso o coletor determinístico do DOU fica desligado (a Lambda não tem `DOU_URL_TEMPLATE`) e a busca web do Kiro headless é a fonte principal. Se a busca falha ou a chave não existe, o último JSON publicado permanece e a fonte fica marcada como erro ou ignorada em `meta.json`. Para ligar o coletor, use um endpoint autorizado (por exemplo, uma conta INLABS do dono): `-c douUrlTemplate=<url com {day}>`.
+
+## 8. Quando um alarme dispara
+
+Todos os alarmes notificam o tópico SNS da stack (com assinatura só quando `alertEmail` foi informado).
+
+| Alarme | Significado | Primeira checagem |
 |---|---|---|
-| `ScheduleDlqNotEmpty` | The scheduler could not invoke the Lambda after retries | Read the message in the SQS queue named `...ScheduleDlq...`, check the Lambda is not throttled (reserved concurrency 1) |
-| `LambdaFailureDlqNotEmpty` | An asynchronous run failed after its retry | Read the queue message and the Lambda log group (14 days retention) |
-| `LambdaErrors` | The pipeline threw | Log group of `concursos-radar-<stage>-pipeline` |
-| `NoSuccessIn13h` | No publish for 13 hours (two missed 6-hour runs). Missing data counts as breaching | Check the last "Collect with Kiro headless" run, the `KIRO_API_KEY` secret, the dispatch token parameter, and `meta.json` `sources` for the failing source. The page already shows its stale banner after 12 hours |
+| `ScheduleDlqNotEmpty` | O scheduler não conseguiu invocar a Lambda depois dos retries | Leia a mensagem na fila SQS `...ScheduleDlq...` e confira se a Lambda não está com throttling (cota de concorrência da conta) |
+| `LambdaFailureDlqNotEmpty` | Uma execução assíncrona falhou depois do retry | Leia a mensagem da fila e o log group da Lambda (retenção de 14 dias) |
+| `LambdaErrors` | O pipeline lançou erro | Log group de `concursos-radar-<stage>-pipeline` |
+| `NoSuccessIn13h` | Sem publicação por 13 horas (duas execuções de 6 horas perdidas). Dado ausente conta como violação | Confira a última execução de "Collect with Kiro headless", o secret `KIRO_API_KEY`, o parâmetro do token e `meta.json` `sources` da fonte com problema. A página já mostra o aviso de dado velho depois de 12 horas |
 
-After fixing the cause, purge the DLQ messages. Published data was never overwritten by a failed run.
+Depois de corrigir a causa, esvazie as mensagens da DLQ. Uma execução com falha nunca sobrescreveu dados publicados.
+
+## 9. Lock de execução
+
+Cada execução grava o item `lock#pipeline` na tabela `concursos-radar-<stage>-items` com `owner`, `expiresAt` (agora mais 360 segundos) e `ttl`, e o apaga ao terminar (em `finally`). Se outra execução está com o lock válido, a nova registra "lock held by another run, exiting without changes" no log e termina sem alterar dados. Num ingest bloqueado, os arquivos de `inbox/` ficam e a próxima execução os lê (o inbox expira em 7 dias). Se uma execução cair no meio, o lock vence sozinho em até 6 minutos. Para liberar na hora, apague o item `lock#pipeline` da tabela.
