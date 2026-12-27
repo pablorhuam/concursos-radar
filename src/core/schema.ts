@@ -60,7 +60,8 @@ export const editalSchema = z.object({
 });
 
 export const sourceStatusSchema = z.object({
-  status: z.enum(["ok", "erro"]),
+  // "ignorado": source intentionally not run (for example headless without a dispatch token).
+  status: z.enum(["ok", "erro", "ignorado"]),
   count: z.number().int().nonnegative(),
   erro: z.string().max(300).optional(),
 });
@@ -70,6 +71,8 @@ export const metaSchema = z.object({
   lastSuccessAt: z.iso.datetime({ offset: true }).nullable(),
   sources: z.record(z.string(), sourceStatusSchema),
   sample: z.boolean(),
+  /** Visible notice for sample data; absent for real data. */
+  banner: z.string().max(200).optional(),
   counts: z.object({
     total: z.number().int().nonnegative(),
     porCarreira: z.record(z.string(), z.number().int().nonnegative()),
