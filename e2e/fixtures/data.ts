@@ -128,3 +128,40 @@ export function makeMeta(now: Date, over: Partial<Meta> = {}): Meta {
     ...over,
   });
 }
+
+/** Host of the FAKE search source used by the busca fixture. Not a real site. */
+export const BUSCA_FONTE_URL = "https://www.fonte-busca-fixture.example/noticias/concurso-prodesp";
+export const BUSCA_FONTE_DOMINIO = "www.fonte-busca-fixture.example";
+
+/**
+ * Same editais as makeEditais, but "Prodesp Exemplo" (ti-sp) carries values found by the web search, in the published
+ * shape written by the ingest (origem "busca" + fonteUrl). FIXTURE ONLY: every value below is invented for the test and
+ * is NOT search output. inscricoesAte is confirmado (via busca), taxa is nao_confirmado (via busca), the other fields
+ * have no source and stay absent. Every other edital is untouched (edital origin or legacy).
+ */
+export function makeEditaisComBusca(now: Date): Edital[] {
+  return makeEditais(now).map((e) => {
+    if (e.orgao !== "Prodesp Exemplo") return e;
+    const at = new Date(Date.UTC(2025, 0, 1)).toISOString();
+    const busca = <T,>(valor: T, confianca: number, status: "confirmado" | "nao_confirmado") => ({
+      valor,
+      confianca,
+      status,
+      trecho: "Texto ficticio de fixture da busca",
+      origem: "busca" as const,
+      fonteUrl: BUSCA_FONTE_URL,
+    });
+    return editalSchema.parse({
+      ...e,
+      extracaoStatus: "nao_extraido",
+      extracaoTentativas: 3,
+      extraidoEm: at,
+      buscaTentativas: 1,
+      buscaEm: at,
+      extracao: {
+        inscricoesAte: busca(day(now, 12), 0.9, "confirmado"),
+        taxaInscricao: busca({ min: 88, max: 88 }, 0.5, "nao_confirmado"),
+      },
+    });
+  });
+}

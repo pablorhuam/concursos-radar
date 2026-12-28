@@ -253,6 +253,15 @@ function camposBlock(v: ReturnType<typeof camposDoEdital>): HTMLElement {
       dd.append(v.pendente ? "Extração em andamento" : "Não extraído");
     } else {
       for (const linha of c.linhas) dd.append(el("span", { class: "linha" }, linha.replace(/R\$ /g, "R$\u00a0")));
+      if (c.origem === "busca") {
+        const origem = el("span", { class: "linha origem" }, el("span", { class: "tag-busca" }, "Via busca na web"));
+        if (c.fonte) {
+          origem.append(
+            el("a", { class: "fonte", href: c.fonte.url, target: "_blank", rel: "noopener noreferrer" }, `Fonte: ${c.fonte.dominio}`, el("span", { class: "sr" }, ", abre em nova aba")),
+          );
+        }
+        dd.append(origem);
+      }
       if (c.estado === "nao_confirmado") dd.append(el("span", { class: "linha" }, el("span", { class: "tag-nc" }, "Não confirmado"), "Confira no edital"));
     }
     dl.append(el("div", { class: "campo", "data-campo": c.id }, el("dt", {}, c.rotulo), dd));

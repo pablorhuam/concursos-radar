@@ -6,7 +6,7 @@ import { OUTBOX_TTL_SECONDS } from "../../src/messaging/fake-sender.js";
 
 const root = join(import.meta.dirname, "../..");
 const read = (f: string) => readFileSync(join(root, f), "utf8");
-const DOCS = ["PRODUCT.md", "DESIGN.md", "SECURITY.md", "CONSTRAINTS.md", "README.md", "docs/ACCEPTANCE.md", "docs/RUNBOOK.md", "docs/COST.md", "docs/PR_BODY.md", "docs/PR_BODY_2.md", "docs/LGPD.md"];
+const DOCS = ["PRODUCT.md", "DESIGN.md", "SECURITY.md", "CONSTRAINTS.md", "README.md", "docs/ACCEPTANCE.md", "docs/RUNBOOK.md", "docs/COST.md", "docs/PR_BODY.md", "docs/PR_BODY_2.md", "docs/PR_BODY_6.md", "docs/LGPD.md"];
 
 describe("documentation", () => {
   it.each(DOCS)("%s has no em dash, no question mark and no 12-digit id", (f) => {
@@ -164,6 +164,53 @@ describe("documentation", () => {
     expect(rows.find((r) => cell(r, 1) === "Q3"), "Q3").toMatch(/\| parcial \|/);
     // Real extraction and real delivery are never "passou".
     for (const id of ["X16", "G14"]) expect(rows.find((r) => cell(r, 1) === id), id).toMatch(/\| não testado \|/);
+  });
+
+  it("web search rows (Z) quote every owner detail verbatim, each in its own row, with a status that matches the evidence", () => {
+    const t = read("docs/ACCEPTANCE.md");
+    const rows = t.split("\n").filter((l) => /^\| Z\d+ \|/.test(l));
+    const cell = (r: string, i: number) => r.split("|").map((c) => c.trim())[i] ?? "";
+    const quotes = rows.map((r) => cell(r, 2).replace(/^"|"$/g, ""));
+    for (const q of [
+      "pedir ao Kiro headless para interpretar o resultado de uma busca web do concurso",
+      "fallback de extração quando o edital não preencher campo",
+      "busca web, interpretação com confiança por campo e fonte, sem inventar",
+      "marcando origem busca vs edital na UI/dados",
+      "Não trate o exemplo do dono como dado a hardcodar; ele deve sair da busca/fonte ou ficar não extraído",
+      "campo faltante preenchido via busca com origem/confiança/fonte",
+      "campo sem fonte continua não extraído",
+      "edital tem precedência sobre busca",
+      "CI verde citado",
+      "preview atualizado e testado",
+      "Não mergear sem avaliação do dono",
+      "coleta real com busca",
+    ]) expect(quotes, `no Z row for: ${q}`).toContain(q);
+    for (const r of rows) {
+      expect(cell(r, 5), r).toMatch(/^(passou|parcial|não testado)$/);
+      if (cell(r, 5) === "passou") expect(cell(r, 6), r).not.toMatch(/não testado|estimativa/i);
+      if (cell(r, 5) === "parcial") expect(cell(r, 6), r).toMatch(/não testado|estimativa|não executad/i);
+      expect(cell(r, 3), r).not.toBe("");
+      expect(cell(r, 4), r).not.toBe("");
+    }
+    // CI and the real collection were not run by this session: never "passou". The preview row is parcial with evidence.
+    expect(rows.find((r) => cell(r, 2) === '"preview atualizado e testado"'), "preview").toMatch(/\| parcial \|.*f18bfbf.*12 passaram/);
+    for (const q of ["CI verde citado", "coleta real com busca"]) {
+      expect(rows.find((r) => cell(r, 2) === `"${q}"`), q).toMatch(/\| não testado \|/);
+    }
+  });
+
+  it("PRODUCT.md records the web search decision D20 and DESIGN/COST/RUNBOOK/SECURITY/CONSTRAINTS cover it", () => {
+    expect(read("PRODUCT.md")).toContain("| D20 |");
+    expect(read("DESIGN.md")).toContain("Via busca na web");
+    expect(read("SECURITY.md")).toContain("Resultado de busca na web hostil ou errado");
+    expect(read("CONSTRAINTS.md")).toContain("Buscas na web por execução");
+    expect(read("docs/COST.md")).toContain("## Busca na web para campos faltantes");
+    expect(read("docs/RUNBOOK.md")).toContain("## 15. Busca na web para campos faltantes");
+  });
+
+  it("PR_BODY_6.md is the stacked PR on fix/oidc-immutable-sub with the traceability sections", () => {
+    const t = read("docs/PR_BODY_6.md");
+    for (const w of ["Base do PR: `fix/oidc-immutable-sub`", "Por que um PR empilhado", "Não mergear sem avaliação do dono", "Funcionalidade para teste de integração", "Red e green", "Não testado", "o que poderia ter pego isto antes", "pendente, preencher após push"]) expect(t, w).toContain(w);
   });
 
   it("RED/GREEN: the traceability check rejects a paraphrased quote and accepts the verbatim one", () => {

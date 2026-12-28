@@ -152,6 +152,16 @@ describe("workflow aws commands are accepted by the real AWS CLI parser", () => 
     expect(commands.some((c) => c.argv[0] === "lambda" && c.argv[1] === "invoke")).toBe(true);
   });
 
+  it("the search uploads are among the parsed commands (they go through the real CLI parser below)", () => {
+    const dests = commands.filter((c) => c.argv[0] === "s3" && c.argv[1] === "cp").map((c) => c.argv.join(" "));
+    for (const prefix of ["inbox/searches/", "inbox/search-text/"]) {
+      const line = dests.find((d) => d.includes(prefix));
+      expect(line, prefix).toBeDefined();
+      expect(line).toContain("--recursive");
+      expect(line).toContain("--only-show-errors");
+    }
+  });
+
   it("extraction joins continuations and strips redirects (the lambda invoke line)", () => {
     const y = "jobs:\n  a:\n    steps:\n      - run: |\n          aws lambda invoke --function-name \"$INPUT_FUNCTION\" \\\n            --payload \"$payload\" out/r.json --bad-flag > out/m.json\n";
     const { commands: found } = extractAwsCommands("x.yml", y);

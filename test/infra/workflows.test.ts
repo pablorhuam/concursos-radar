@@ -184,6 +184,57 @@ describe("workflows", () => {
     expect(raw("collect-headless.yml")).toContain('KIRO_CLI_VERSION: "3.14.0"');
   });
 
+  it("search fallback: select, model and source download run BEFORE AWS credentials with env -i; only web_search is trusted; failures only warn; uploads after credentials", () => {
+    const list = steps("collect-headless.yml", "collect");
+    const idx = {
+      extract: indexOfStep(list, "Run headless extraction"),
+      select: indexOfStep(list, "Select search targets"),
+      search: indexOfStep(list, "Run headless search"),
+      sources: indexOfStep(list, "Download search sources"),
+      aws: indexOfStep(list, "configure-aws-credentials"),
+      uploadExtractions: indexOfStep(list, "Upload extractions"),
+      uploadSearches: indexOfStep(list, "Upload searches"),
+      invoke: indexOfStep(list, "Invoke pipeline ingest"),
+    };
+    const order = [idx.extract, idx.select, idx.search, idx.sources, idx.aws, idx.uploadExtractions, idx.uploadSearches, idx.invoke];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(new Set(order).size).toBe(order.length);
+
+    const selectStep = list[idx.select] as Step;
+    const searchStep = list[idx.search] as Step;
+    const sourcesStep = list[idx.sources] as Step;
+    for (const st of [selectStep, searchStep, sourcesStep]) {
+      expect(st.run).toMatch(/env -i /);
+      for (const forbidden of ["AWS_", "GITHUB_TOKEN", "GH_TOKEN", "ACTIONS_ID_TOKEN", "INPUT_", "--trust-all-tools", "web_fetch"]) expect(st.run, forbidden).not.toContain(forbidden);
+      expect(st.run).toContain("set +e");
+      expect(st.run).toContain('echo "rc=$rc" >> "$GITHUB_OUTPUT"');
+      expect(st.run).toContain("::warning");
+      expect(st.if).toContain("steps.gate.outputs.enabled == 'true'");
+    }
+    expect(selectStep.run).toContain("node scripts/select-search-targets.mjs");
+    expect(searchStep.run).toContain("bash scripts/headless-search-fields.sh");
+    expect(sourcesStep.run).toContain("node scripts/fetch-search-sources.mjs");
+    // Only the model step sees the Kiro key; the select and download steps get no secrets at all.
+    expect(Object.keys(searchStep.env ?? {}).sort()).toEqual(["KIRO_API_KEY", "KIRO_SEARCH_MODEL"]);
+    expect(searchStep.run).toMatch(/env -i PATH="\$PATH" HOME="\$HOME" LANG=C\.UTF-8 KIRO_API_KEY="\$KIRO_API_KEY"/);
+    for (const st of [selectStep, sourcesStep]) {
+      expect(JSON.stringify(st.env ?? {})).not.toMatch(/KIRO|secrets\./);
+      expect(st.run).not.toMatch(/kiro-cli|KIRO_API_KEY/);
+    }
+    // Trust: the only tool trusted anywhere in the workflow or the script is web_search.
+    const sh = readFileSync(join(import.meta.dirname, "../../scripts/headless-search-fields.sh"), "utf8");
+    expect(sh.match(/--trust-tools=\w+/g)).toEqual(["--trust-tools=web_search"]);
+    expect(sh).not.toMatch(/trust-all-tools|web_fetch/);
+    expect(raw("collect-headless.yml")).not.toMatch(/trust-all-tools|web_fetch|--trust-tools/);
+    // Search failures never fail the job, and nothing downstream depends on them.
+    for (const st of [list[idx.uploadSearches], list[idx.invoke]] as Step[]) expect(st.if ?? "").not.toMatch(/steps\.(select|search|sources)\.outputs\.rc/);
+    // Uploads land in the prefixes the ingest reads.
+    const upload = (list[idx.uploadSearches] as Step).run ?? "";
+    expect(upload).toContain("inbox/searches/");
+    expect(upload).toContain("inbox/search-text/");
+    expect(list.filter((st) => st.uses?.startsWith("aws-actions/configure-aws-credentials"))).toHaveLength(1);
+  });
+
   it("review fix: the Kiro installer is pinned by version and by checksum, never piped to a shell", () => {
     for (const f of ["collect-headless.yml", "pr-review.yml"]) {
       const text = raw(f);

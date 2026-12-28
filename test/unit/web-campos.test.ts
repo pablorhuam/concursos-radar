@@ -162,3 +162,50 @@ describe("old data published before extraction existed", () => {
     }
   });
 });
+
+describe("origem busca vs edital (FEAT-003)", () => {
+  const FONTE = "https://www.fonte-fixture.example/concursos/edital-123?x=1";
+  const busca = <T,>(valor: T, over: Record<string, unknown> = {}) => ({ valor, confianca: 0.9, status: "confirmado" as const, origem: "busca" as const, fonteUrl: FONTE, trecho: "trecho ficticio", ...over });
+
+  it("a busca field exposes origem and the source (url + host only)", () => {
+    const e = edital({ extracao: { taxaInscricao: busca({ min: 80, max: 80 }) } });
+    const c = field(e, "taxa");
+    expect(c.origem).toBe("busca");
+    expect(c.fonte).toEqual({ url: FONTE, dominio: "www.fonte-fixture.example" });
+    expect(c.linhas).toEqual(["R$ 80,00"]);
+    expect(camposDoEdital(e).porIA).toBe(true);
+    expect(camposDoEdital(e).precisaConferir).toBe(true);
+  });
+  it("a nao_confirmado busca field keeps origem busca and the unconfirmed state", () => {
+    const e = edital({ extracao: { remuneracao: busca({ min: 3000, max: 4000 }, { status: "nao_confirmado", confianca: 0.4 }) } });
+    expect(field(e, "remuneracao")).toMatchObject({ estado: "nao_confirmado", origem: "busca", fonte: { dominio: "www.fonte-fixture.example" } });
+  });
+  it("edital-origin fields (explicit or old data without origem) carry no origem and no fonte", () => {
+    const e = edital({ extracao: { taxaInscricao: { ...ok({ min: 70, max: 70 }), origem: "edital" }, dataProva: ok("2025-09-14") } });
+    for (const id of ["taxa", "prova"]) {
+      expect(field(e, id).origem).toBeUndefined();
+      expect(field(e, id).fonte).toBeUndefined();
+    }
+    expect(camposDoEdital(e).precisaConferir).toBe(true); // other fields absent, unrelated to busca
+  });
+  it("a range with mixed origins is busca when any part is busca", () => {
+    const e = edital({ extracao: { inscricoesDe: ok("2025-07-01"), inscricoesAte: busca("2025-07-31") } });
+    expect(field(e, "inscricoes")).toMatchObject({ origem: "busca", linhas: ["De 01/07/2025 a 31/07/2025"], fonte: { dominio: "www.fonte-fixture.example" } });
+  });
+  it("a confirmed edital value wins over a busca value and the field is not labelled busca", () => {
+    const e = edital({ extracao: { inscricoesAte: ok("2025-08-15") } });
+    expect(field(e, "inscricoes").origem).toBeUndefined();
+  });
+  it("a legacy value is never labelled busca, even next to a busca extraction", () => {
+    const e = edital({ inscricoesAte: "2025-07-31", extracao: { inscricoesAte: busca("2025-08-15", { status: "nao_confirmado" }) } });
+    expect(field(e, "inscricoes")).toMatchObject({ estado: "confirmado", linhas: ["Até 31/07/2025"] });
+    expect(field(e, "inscricoes").origem).toBeUndefined();
+  });
+  it("a field without a source stays absent", () => {
+    expect(field(edital({ extracao: {} }), "taxa")).toMatchObject({ estado: "ausente", linhas: [] });
+  });
+  it("old data renders exactly as before: no origem, no fonte, same precisaConferir", () => {
+    const fixture = JSON.parse(readFileSync(new URL("../fixtures/previous/editais-current-format.json", import.meta.url), "utf8"));
+    for (const e of parseEditaisFile(fixture).editais) for (const c of camposDoEdital(e).campos) expect(c).not.toHaveProperty("origem");
+  });
+});
