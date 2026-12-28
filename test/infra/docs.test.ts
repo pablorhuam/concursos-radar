@@ -139,7 +139,7 @@ describe("documentation", () => {
 
   it("RUNBOOK.md has the names-only checklist for real sending behind the owner approval gate", () => {
     const t = read("docs/RUNBOOK.md");
-    for (const w of ["SITE_URL", "KIRO_EXTRACT_MODEL", "KIRO_EXTRACT_FALLBACK_MODEL", "PRIVACY_CONTACT_EMAIL", "subscriptions-pepper", "whatsapp-token", "sendingEnabled", "emailFrom", "whatsappPhoneNumberId", "whatsappTemplateConfirm", "whatsappTemplateDigest", "aprovação escrita do dono", "inferidos", "Credits"]) expect(t, w).toContain(w);
+    for (const w of ["SITE_URL", "KIRO_EXTRACT_MODEL", "KIRO_EXTRACT_FALLBACK_MODEL", "PRIVACY_CONTACT_EMAIL", "subscriptions-pepper", "whatsapp-token", "sendingEnabled", "emailFrom", "whatsappPhoneNumberId", "whatsappTemplateConfirm", "whatsappTemplateDigest", "aprovação escrita do dono", "provou", "Credits"]) expect(t, w).toContain(w);
   });
 
   it("every new ACCEPTANCE row quotes the owner exactly, every owner detail has its own row, and statuses match the evidence", () => {

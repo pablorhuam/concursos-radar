@@ -72,7 +72,7 @@ Divergência entre produção e repositório: produção nunca foi implantada, e
 
 - Decidir sobre o envio real (nada é enviado sem aprovação): identidade SES, conta e modelos do WhatsApp, parâmetros SSM, orçamento de mensagens (`docs/RUNBOOK.md`, seção 11; `docs/COST.md`, o WhatsApp passa do teto de US$ 5).
 - Informar `PRIVACY_CONTACT_EMAIL` e confirmar a decisão D19 (controlador e contato).
-- Cadastrar `KIRO_API_KEY` e as variáveis `SITE_URL`, `KIRO_EXTRACT_MODEL`, `KIRO_EXTRACT_FALLBACK_MODEL`; confirmar na primeira execução real que os ids de modelo 5.5 (inferidos) são aceitos.
+- Cadastrar `KIRO_API_KEY` e as variáveis `SITE_URL`, `KIRO_EXTRACT_MODEL`, `KIRO_EXTRACT_FALLBACK_MODEL`; confirmar na primeira execução real que os ids de modelo 5.5 são aceitos (confirmado no run #2 para `claude-opus-5.5`).
 - Aprovar o aumento do bundle e as decisões D10 a D19.
 
 ## Verificação feita

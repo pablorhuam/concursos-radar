@@ -195,6 +195,6 @@ jobs:
             payload="{\"mode\":\"ingest\",\"headlessError\":\"headless exited with code $COLLECT_RC\"}"
           fi
           aws lambda invoke --function-name "$INPUT_FUNCTION" --cli-binary-format raw-in-base64-out \
-            --payload "$payload" out/ingest-result.json --only-show-errors > out/invoke-meta.json
+            --payload "$payload" out/ingest-result.json > out/invoke-meta.json
           cat out/invoke-meta.json out/ingest-result.json
           node scripts/check-ingest-result.mjs out/invoke-meta.json out/ingest-result.json
