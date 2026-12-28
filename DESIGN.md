@@ -38,6 +38,24 @@ O Kiro headless roda em um workflow do GitHub Actions (`.github/workflows/collec
 
 Limites: Lambda 256 MB, timeout de 5 minutos; retry de 3 tentativas com espera exponencial por fonte; scheduler com 2 tentativas e idade máxima de 1 hora; no máximo 200 itens e 1 MB por saída do headless; no máximo 20 arquivos de inbox por execução.
 
+## Extração de campos do edital (R3 e R4)
+
+Fluxo no mesmo workflow, sempre antes de qualquer credencial AWS: (1) `scripts/fetch-edital-text.mjs` baixa o edital oficial sem modelo e sem segredos (https, host na allowlist em cada redirecionamento, `robots.txt` do host para o agente `ConcursosRadarBot`, 30 s, 15 MB, só PDF ou HTML, `pdftotext -layout` para PDF, 120 mil caracteres, no máximo 20 editais por execução); (2) `scripts/headless-extract.sh` chama o Kiro uma vez por edital, com `--model "$KIRO_EXTRACT_MODEL"` e `--trust-tools=` vazio (nenhuma ferramenta: o texto entra só por stdin, delimitado como dado não confiável); (3) o ingest (`src/pipeline/handler.ts`, `src/core/extraction.ts`) valida cada campo e publica `extracao` no `editais.json`.
+
+Por que o download é um script: o `web_fetch` do Kiro só lê `text/html` (PDF falha) e um documento hostil não pode comandar ferramentas. Os arquivos de extração e o texto lido sobem para `inbox/extractions/<chave>.json` e `inbox/edital-text/<chave>.txt`; a chave é `sha256(urlOriginal)` (32 hex), então o script não precisa conhecer o `id` (que só existe após o dedupe).
+
+Regras de validação por campo (`validateExtraction`): esquema zod; datas reais dentro de `[publicadoEm - 1 ano, publicadoEm + 3 anos]`; inscrição de abertura antes do fim, prova depois da abertura, fim da isenção até o fim das inscrições; taxa de 0 a 1000 e remuneração de 500 a 100000, com mínimo menor ou igual ao máximo; UF entre as 27; texto sem marcação, URL ou caracteres de controle e com limite de tamanho; o `trecho` citado precisa aparecer literalmente no texto baixado (espaços normalizados), senão a confiança vira no máximo 0,5. Limiar `CONFIDENCE_PUBLISH = 0.85`: confiança maior ou igual a 0,85, validação ok e trecho verificado resultam em `confirmado`; qualquer outro caso publica o valor marcado `nao_confirmado` (ou descarta se o esquema é inválido ou o valor é implausível). Prosa do modelo nunca é gravada.
+
+Precedência: `id`, `urlOriginal`, `status` e os campos legados nunca mudam por causa do modelo. Um valor não confirmado que contradiz o que uma fonte determinística já informou é descartado. Um campo já `confirmado` não é rebaixado por uma nova execução pior. Quem lê usa `extracao` primeiro e o campo legado depois.
+
+Fallback e reprocessamento: falha de leitura do documento (`robots`, `sem_texto`, `tipo`, `tamanho`, rede) ou saída inválida do modelo gasta uma de 3 tentativas do edital (`extracaoTentativas`) e o marca `nao_extraido`; ele volta à fila na próxima execução até esgotar as tentativas. Falha do `kiro-cli` (queda, tempo esgotado, modelo recusado) não gasta tentativa. Nenhuma falha de extração impede a publicação dos editais coletados. A lista de editais publicados vem de `vars.SITE_URL` (variável do repositório, URL pública do site); sem ela só os candidatos novos são processados.
+
+### Decisão: modelo da extração
+
+Escolha: `claude-opus-5.5` (Claude Opus 5.5, 2,0x), com `claude-sonnet-5.5` (1,3x) em `KIRO_EXTRACT_FALLBACK_MODEL` quando o primário é recusado ou está indisponível. Alternativa descartada: Opus 5 e 4.x (2,2x, mais caros e mais antigos), Fable 5.x (6x, só Enterprise) e GPT-5.6 Sol (4,4x). Sonnet como padrão economizaria 35%, mas a tarefa pede a maior precisão com custo contido (o requisito é "modelo de maior precisão, não precisa ser o último"). Opus 5.5 é o Opus mais barato da tabela. `--effort` não é usado: os níveis aceitos dependem do modelo e a documentação não lista os do 5.5.
+
+Fontes: tabela de modelos e multiplicadores em https://kiro.dev/docs/cli/chat/model-selection/ ; flag `--model <id>` em https://kiro.dev/docs/cli/headless/ ; formato do id (minúsculas, hífen, versão com ponto) em https://kiro.dev/docs/models/ , exemplo `kiro-cli settings chat.defaultModel claude-opus-4.8`. **Não verificado:** a documentação traz literalmente apenas `claude-opus-4.8`; `claude-opus-5.5` e `claude-sonnet-5.5` seguem o mesmo padrão, mas nenhuma página consultada os lista como id de CLI. Por isso o id é a variável `KIRO_EXTRACT_MODEL` (padrão no script e no workflow: `claude-opus-5.5`). Se ambos forem recusados, a extração falha inteira (código 10, aviso no workflow) e a publicação segue. Para trocar, defina a variável do repositório; `claude-opus-4.8` é o único id comprovado na documentação.
+
 ## Fallback
 
 Se a busca falha, a chave não existe, o token não existe ou a saída é inválida: a fonte `headless` fica `ignorado` ou `erro` em `meta.json`, o `editais.json` anterior permanece byte a byte e a página mostra o aviso de dado velho após 12 horas. Alarme `NoSuccessIn13h` avisa.

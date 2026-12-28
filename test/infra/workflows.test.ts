@@ -94,6 +94,57 @@ describe("workflows", () => {
     expect(list[install]?.env).not.toHaveProperty("KIRO_API_KEY");
   });
 
+  it("extraction: download then model run, both BEFORE AWS credentials, then upload extractions, then invoke; failures only warn", () => {
+    const list = steps("collect-headless.yml", "collect");
+    const idx = {
+      install: indexOfStep(list, "Install Kiro CLI"),
+      collect: indexOfStep(list, "Run headless collection"),
+      poppler: indexOfStep(list, "Install poppler-utils"),
+      fetch: indexOfStep(list, "Download edital documents"),
+      extract: indexOfStep(list, "Run headless extraction"),
+      aws: indexOfStep(list, "configure-aws-credentials"),
+      uploadCandidates: indexOfStep(list, "Upload candidates"),
+      uploadExtractions: indexOfStep(list, "Upload extractions"),
+      invoke: indexOfStep(list, "Invoke pipeline ingest"),
+    };
+    const order = [idx.install, idx.collect, idx.poppler, idx.fetch, idx.extract, idx.aws, idx.uploadCandidates, idx.uploadExtractions, idx.invoke];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(new Set(order).size).toBe(order.length);
+
+    // The download is deterministic: no model, no secrets, clean environment.
+    const fetchStep = list[idx.fetch] as Step;
+    expect(fetchStep.run).toContain("node scripts/fetch-edital-text.mjs");
+    expect(fetchStep.run).toMatch(/env -i /);
+    expect(fetchStep.run).not.toMatch(/kiro-cli|KIRO_API_KEY|AWS_|GITHUB_TOKEN|GH_TOKEN|ACTIONS_ID_TOKEN/);
+    expect(Object.keys(fetchStep.env ?? {})).toEqual(["SITE_URL"]);
+
+    // The extraction model gets only the key and model names, and no tool trust flags exist in the workflow.
+    const extractStep = list[idx.extract] as Step;
+    expect(extractStep.run).toContain("bash scripts/headless-extract.sh out/edital-text out");
+    expect(extractStep.run).toMatch(/env -i /);
+    for (const forbidden of ["AWS_", "GITHUB_TOKEN", "GH_TOKEN", "ACTIONS_ID_TOKEN", "INPUT_", "--trust-all-tools", "--trust-tools"]) expect(extractStep.run, forbidden).not.toContain(forbidden);
+    expect(Object.keys(extractStep.env ?? {}).sort()).toEqual(["KIRO_API_KEY", "KIRO_EXTRACT_FALLBACK_MODEL", "KIRO_EXTRACT_MODEL"]);
+    expect(extractStep.env?.["KIRO_EXTRACT_MODEL"]).toBe("${{ vars.KIRO_EXTRACT_MODEL }}");
+
+    // Extraction failure only warns and records the exit code; it never fails the job before the ingest.
+    for (const st of [fetchStep, extractStep]) {
+      expect(st.run).toContain("set +e");
+      expect(st.run).toContain('echo "rc=$rc" >> "$GITHUB_OUTPUT"');
+      expect(st.run).toContain("::warning");
+    }
+    // The extraction steps are gated like the rest and nothing downstream requires their success.
+    expect(extractStep.if).toContain("steps.gate.outputs.enabled == 'true'");
+    for (const st of [list[idx.uploadExtractions], list[idx.invoke]] as Step[]) expect(st.if ?? "").not.toMatch(/steps\.(fetch|extract)\.outputs\.rc/);
+
+    // The uploads land in the prefixes the pipeline reads, from the paths the scripts write.
+    const upload = (list[idx.uploadExtractions] as Step).run ?? "";
+    expect(upload).toContain("inbox/extractions/");
+    expect(upload).toContain("inbox/edital-text/");
+    // Only one AWS credential step, and the Kiro installer stays pinned.
+    expect(list.filter((st) => st.uses?.startsWith("aws-actions/configure-aws-credentials"))).toHaveLength(1);
+    expect(raw("collect-headless.yml")).toContain('KIRO_CLI_VERSION: "3.14.0"');
+  });
+
   it("review fix: the Kiro installer is pinned by version and by checksum, never piped to a shell", () => {
     for (const f of ["collect-headless.yml", "pr-review.yml"]) {
       const text = raw(f);

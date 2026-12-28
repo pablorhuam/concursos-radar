@@ -19,8 +19,8 @@
 
 | Limite | Valor/linha de base | Como medir |
 |---|---|---|
-| Tamanho de `dist/web` | 481381 bytes (`app.js` 468311, 98200 gzip) | `npm run build && du -sb dist/web` |
-| Testes unitários, de integração e de infraestrutura | 297 testes em 20 arquivos | `npm test` |
+| Tamanho de `dist/web` | 483358 bytes (`app.js` 470288, 98797 gzip). Subiu 1977 bytes (+599 gzip) em relação a 481381: o esquema zod compartilhado ganhou os campos opcionais de extração que a página precisa ler | `npm run build && du -sb dist/web` |
+| Testes unitários, de integração e de infraestrutura | 373 testes em 24 arquivos | `npm test` |
 | Testes E2E | 57 (desktop e iPhone) | `npm run test:e2e` |
 | Violações axe sérias ou críticas | 0 | `npm run test:e2e` |
 | Erros de console e de rede nos E2E | 0, com URL e status registrados | `network-console.log` anexado a cada teste |
