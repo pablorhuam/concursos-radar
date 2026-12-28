@@ -29,7 +29,7 @@ describe("docs/RUNBOOK.md matches the code", () => {
       expect(runbook, v).toContain(v);
     }
     expect(runbook).toMatch(/aprovação escrita do dono/);
-    expect(runbook).toMatch(/inferidos/);
+    expect(runbook).toMatch(/provou/);
   });
 
   it("has no em dashes and no 12-digit ids", () => {

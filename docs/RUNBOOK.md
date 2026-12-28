@@ -114,7 +114,7 @@ Execução manual:
 2. Sem `KIRO_API_KEY`, sem a variável ou com entradas inválidas, o workflow termina verde com o aviso "headless skipped" e não toca nos dados.
 3. Em caso de sucesso, os candidatos vão para `inbox/editais-<hora utc>.json` e a Lambda é invocada com `{"mode":"ingest"}`. Se o Kiro falhar, a Lambda é invocada com `{"mode":"ingest","headlessError":"..."}` e os dados anteriores permanecem.
 
-O passo de invoke falha o workflow quando a Lambda devolve erro de função ou `reason: "locked"` (nesse caso os candidatos ficam no inbox para a próxima ingestão). O Kiro roda antes de qualquer credencial AWS existir no job.
+O passo de invoke falha o workflow quando a Lambda devolve erro de função ou `reason: "locked"` (nesse caso os candidatos ficam no inbox para a próxima ingestão). O Kiro roda antes de qualquer credencial AWS existir no job. O `aws lambda invoke` não aceita `--only-show-errors` (opção só de `aws s3`; o CLI sai com 252, "Unknown options"): a resposta vai para `out/invoke-meta.json`. `test/infra/workflow-aws-cli.test.ts` roda cada comando `aws` dos workflows no parser real do AWS CLI, contra uma porta local fechada e com credenciais fictícias, e falha em exit 252.
 
 Para atualizar o Kiro CLI, mude `KIRO_CLI_VERSION` e `KIRO_INSTALLER_SHA256` nos workflows `collect-headless.yml` e `pr-review.yml` no mesmo commit (o checksum é `curl -fsSL https://cli.kiro.dev/install | sha256sum`, depois de ler o script). Um checksum que não confere faz o workflow falhar antes de executar o instalador.
 
@@ -153,7 +153,7 @@ Variáveis do Actions (não são segredos). Conferir um a um contra as configura
 | `KIRO_EXTRACT_FALLBACK_MODEL` | os mesmos | Modelo de reserva. Padrão: `claude-sonnet-5.5` |
 | `PRIVACY_CONTACT_EMAIL` | Nenhum código a lê hoje | Canal de contato do titular (decisão D19, `docs/LGPD.md`). O dono informa o valor; antes de ligar o envio real, esse e-mail precisa estar publicado em `web/privacidade.html` |
 
-Aviso sobre os ids dos modelos: a documentação do Kiro (https://kiro.dev/docs/models/) traz literalmente só `claude-opus-4.8` como id de linha de comando. `claude-opus-5.5` e `claude-sonnet-5.5` seguem o mesmo padrão, mas são **inferidos**. Na primeira execução real, confira no log do workflow se o modelo foi aceito e leia a linha `Credits` (seção 14). Se for recusado, o script cai no modelo de reserva e, se os dois falharem, os editais ficam "Não extraído" e a publicação segue. Para trocar, defina `KIRO_EXTRACT_MODEL`; `claude-opus-4.8` é o único id comprovado.
+Ids dos modelos: a primeira execução real (run #2 da coleta headless) provou a `KIRO_API_KEY` e o id `claude-opus-5.5`: a coleta registrou `Credits: 0.99` (32 s) e a extração, `Credits: 1.20` por documento (15 s). `claude-sonnet-5.5`, a reserva, segue sem uso real. Se o modelo for recusado, o script cai no modelo de reserva e, se os dois falharem, os editais ficam "Não extraído" e a publicação segue. Para trocar, defina `KIRO_EXTRACT_MODEL`; leia a linha `Credits` (seção 14).
 
 ## 11. Ligar o envio real (só depois da aprovação do dono)
 
