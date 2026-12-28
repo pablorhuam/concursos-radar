@@ -1,10 +1,12 @@
 # DESIGN.md
 
 > Decisões aprovadas pelo dono em 2026-12-27.
+>
+> Seções de assinatura, API, resumo agendado e extração: decididas em 2026-12-28 pelo agente a partir do pedido do dono (ver `PRODUCT.md`, D10 a D19); o dono confirma na revisão do PR.
 
 ## Princípios de arquitetura
 
-Serverless e barata: S3 privado atrás do CloudFront (OAC), uma Lambda, uma tabela DynamoDB sob demanda, EventBridge Scheduler. Sem WAF, NAT, VPC, RDS, API Gateway ou balanceador (regra estática em `scripts/check-iac-rules.mjs`, com prova vermelho/verde). Núcleo puro em `src/core`, handlers finos em `src/pipeline`, site estático em `web/`.
+Serverless e barata: S3 privado atrás do CloudFront (OAC), três Lambdas (pipeline, API de assinatura e resumo agendado), duas tabelas DynamoDB sob demanda (editais e assinantes), dois schedules do EventBridge Scheduler. Sem WAF, NAT, VPC, RDS, API Gateway ou balanceador (regra estática em `scripts/check-iac-rules.mjs`, com prova vermelho/verde). Núcleo puro em `src/core`, handlers finos em `src/pipeline`, site estático em `web/`.
 
 ```mermaid
 flowchart LR
@@ -12,14 +14,25 @@ flowchart LR
   L -->|lock condicional| D[(DynamoDB items + lock)]
   L -->|workflow_dispatch<br/>token no SSM| GH[GitHub Actions<br/>collect-headless]
   GH -->|kiro-cli headless<br/>web_search| K[Kiro]
-  GH -->|inbox/editais-*.json| S[(S3 privado)]
+  GH -->|download do edital<br/>script, sem modelo| ED[Sites oficiais<br/>allowlist e robots.txt]
+  GH -->|kiro-cli sem ferramentas<br/>extracao por edital| K
+  GH -->|inbox/editais, extractions,<br/>edital-text| S[(S3 privado)]
   GH -->|invoke mode ingest| L
   L -->|versions/ copia para live| S
   S -->|OAC| CF[CloudFront]
-  CF --> U[Página estática]
+  CF --> U[Pagina estatica]
+  U -->|/api/* mesma origem| CF
+  CF -->|Function URL<br/>x-origin-verify| API[Lambda API<br/>assinaturas]
+  API --> SUB[(DynamoDB assinantes<br/>TTL, sem PITR)]
+  EB2[EventBridge Scheduler<br/>minuto 30 de 6 em 6 horas] --> DG[Lambda resumo]
+  DG -->|le editais.json| S
+  DG --> SUB
+  API & DG -->|porta Sender| SND{{SENDING_ENABLED}}
+  SND -->|false: padrao| FAKE[Caixa de saida falsa]
+  SND -.true, so apos aprovacao.-> SES[Amazon SES e WhatsApp Business]
   EB -.falha.-> Q1[SQS DLQ]
   L -.falha async.-> Q2[SQS DLQ]
-  Q1 & Q2 & L --> A[Alarmes CloudWatch + SNS]
+  Q1 & Q2 & L & API & DG --> A[Alarmes CloudWatch + SNS]
 ```
 
 ## Por que Lambda e não Step Functions
@@ -56,11 +69,56 @@ Escolha: `claude-opus-5.5` (Claude Opus 5.5, 2,0x), com `claude-sonnet-5.5` (1,3
 
 Fontes: tabela de modelos e multiplicadores em https://kiro.dev/docs/cli/chat/model-selection/ ; flag `--model <id>` em https://kiro.dev/docs/cli/headless/ ; formato do id (minúsculas, hífen, versão com ponto) em https://kiro.dev/docs/models/ , exemplo `kiro-cli settings chat.defaultModel claude-opus-4.8`. **Não verificado:** a documentação traz literalmente apenas `claude-opus-4.8`; `claude-opus-5.5` e `claude-sonnet-5.5` seguem o mesmo padrão, mas nenhuma página consultada os lista como id de CLI. Por isso o id é a variável `KIRO_EXTRACT_MODEL` (padrão no script e no workflow: `claude-opus-5.5`). Se ambos forem recusados, a extração falha inteira (código 10, aviso no workflow) e a publicação segue. Para trocar, defina a variável do repositório; `claude-opus-4.8` é o único id comprovado na documentação.
 
+## Assinaturas por e-mail e WhatsApp
+
+Código: contrato e regras puras em `src/core/subscription.ts` e `src/core/subscription-api.ts` (zod, compartilhados com a página), serviço em `src/subscriptions/`, mensagens e remetentes em `src/messaging/`, handlers `src/subscriptions/api.ts` (API) e o resumo agendado. A página fala com a API pelas rotas `#/assinar` e `#/assinatura/{confirmar|gerenciar|cancelar}/{token}`.
+
+### Decisão: CloudFront na frente da API, Function URL sem OAC
+
+Escolha: Lambda Function URL com autenticação NONE, atrás de um comportamento `api/*` do CloudFront (todos os métodos, sem cache, só HTTPS, sem cookies, `Host` não repassado, repassando `CloudFront-Viewer-Address`, `Origin`, `Content-Type` e query strings). O CloudFront acrescenta o cabeçalho `x-origin-verify`; a Lambda compara em tempo constante e responde 403 sem trabalhar quando ele falta. O valor é a parte GUID do `AWS::StackId`. Mesma origem: a CSP continua `connect-src 'self'` e não há CORS.
+
+Alternativa descartada: OAC com `AWS_IAM`. Com OAC todo POST precisa carregar `x-amz-content-sha256` do corpo; provedores de e-mail que fazem cancelamento com um clique (RFC 8058, regras de remetente em massa do Gmail e do Yahoo) fazem POST direto na URL do cabeçalho `List-Unsubscribe`, sem esse cabeçalho, e o cancelamento quebraria. Também exigiria `crypto.subtle` na página. Segunda alternativa descartada: Function URL direta com CORS restrito, porque obrigaria a ampliar a CSP.
+
+Risco residual (também em `SECURITY.md`): a Function URL é pública; quem souber o GUID (visível a quem descreve a stack, a origem do CloudFront ou o ambiente da Lambda) contorna o CloudFront, mas a Lambda aplica a mesma validação, o limite de corpo, a checagem de `Origin` e os limites de taxa. Não foi testado em deploy real (nenhum deploy foi permitido); se o CloudFront recusar `Content-Type` na política de origem, o plano é usar `AllViewerExceptHostHeader` e perder o limite por IP, ou retirar `Content-Type` da lista.
+
+### Contrato da API
+
+Tudo em `/api/`, JSON, `Cache-Control: no-store`, nunca CORS. POST exige `Content-Type: application/json` (senão 415), corpo de até 4096 bytes (senão 413) e rejeita campos desconhecidos (400). Se o navegador mandar `Origin`, ele precisa ser a origem do site (senão 403 `origem_invalida`). Erros sempre `{ok:false, code}`.
+
+| Rota | Efeito |
+|---|---|
+| `GET /api/status` | `{ok, sandbox, sendingEnabled, consentTextVersion}`; a página decide o modo (aviso de teste, cadastro fechado) |
+| `POST /api/subscribe` | `{channel, contact, frequency, filters (opcional), consent:true, consentTextVersion}`; responde 202 sempre igual para contato novo, pendente, ativo ou suprimido (sem enumeração). Em modo de teste acrescenta `confirmToken` e `manageToken` |
+| `POST /api/confirm` | `{token}` devolve `manageToken`; 400 `token_invalido` para token desconhecido, vencido (48 horas) ou já usado |
+| `GET` e `POST /api/manage` | ver e alterar frequência, filtros, troca de contato (o antigo continua ativo até confirmar o novo) e reenvio de confirmação; o contato só volta mascarado |
+| `POST /api/unsubscribe` | idempotente; aceita o formato RFC 8058 (`List-Unsubscribe=One-Click`, token na query); GET é 405 para que verificadores de link nunca cancelem |
+| `GET /api/sandbox/outbox` | só em modo de teste (senão 404); últimas 50 mensagens falsas |
+
+Códigos: `requisicao_invalida` 400, `token_invalido` 400, `muitas_tentativas` 429 (com `Retry-After`), `origem_invalida` 403, `proibido` 403, `nao_encontrado` 404, `metodo_nao_permitido` 405, `tipo_nao_suportado` 415, `corpo_grande` 413, `envio_desativado` 503, `erro_interno` 500. As respostas de erro 403 e 404 da origem viram `index.html` com status 404 no CloudFront (páginas de erro da distribuição), por isso a API usa 400 para resultados normais e a página nunca interpreta 403, 404 ou 405 como JSON.
+
+### Tabela de assinantes
+
+`concursos-radar-<stage>-subscribers`, sob demanda, chaves `pk` e `sk`, atributo TTL `ttl`, sem PITR (de propósito: restaurar ressuscitaria quem cancelou), produção com RETAIN e preview com DESTROY. Itens: perfil `SUB#<id>/PROFILE` (versão, status, contato só enquanto pendente ou ativo, hash do contato, frequência, filtros, consentimento, janela e ids já enviados), caixa de saída falsa `SUB#<id>/OUT#<msg>`, ponteiro de deduplicação `CONTACT#<hmac>`, token de confirmação `TOK#<sha256>`, supressão `SUPP#<hmac>` (só hash), contadores `RL#...` e, no modo de teste, o pepper gerado. Sem IP de consentimento. Contato em repouso: criptografia padrão da AWS, sem criptografia de aplicação (o contato precisa estar legível para enviar; mitigação: nunca vai para log e é apagado ao cancelar). O token de gerenciamento é `<id>.<HMAC(pepper, id, tokenVersion)>`, nada é guardado, sem validade, revogável ao subir `tokenVersion`; o token de confirmação é aleatório de 256 bits, guardado só como SHA-256, vale 48 horas.
+
+### Resumo agendado, idempotência e retenção
+
+Schedule `cron` no minuto 30 de cada seis horas (00:30, 06:30, 12:30 e 18:30 UTC, depois da coleta). Janelas de 6 horas a partir de 00:00 UTC para `cada-atualizacao`; a janela diária vira às 11:00 UTC (08:00 de Brasília) e a semanal na segunda-feira às 11:00 UTC, então esses resumos saem na rodada das 12:30 UTC. Janela sem novidade fecha sem mensagem; envio que falha deixa a janela aberta e tenta de novo na rodada seguinte. Idempotência: cada perfil guarda `lastWindowId` e até 300 ids já enviados, a janela de busca recua 12 horas para entregar uma vez os editais ingeridos com atraso, e um lease de 10 minutos evita dois envios simultâneos. A entrega é pelo menos uma vez no caso raro de queda logo após o envio. Limite de 20 itens por mensagem mais a linha "+N no site". `editais.json` ausente ou ilegível faz a execução lançar erro (alarme) em vez de fechar janelas.
+
+Retenção: cadastro não confirmado e token vencem em 48 horas (a limpeza pelo TTL ocorre em até 72 e 49 horas, e o resumo apaga os vencidos); ao cancelar, o contato é apagado na hora e o perfil sem contato fica 30 dias só para o segundo cancelamento responder certo; supressão por hash sem prazo; caixa de saída falsa 7 dias; contadores de abuso até 2 dias. Limites de abuso: 5 cadastros por hora por IP (em hash), 500 por hora no total e 3 mensagens de confirmação por contato por dia (acima disso a resposta continua 202 e nada é enviado).
+
+Limite de escala: o resumo lê a tabela com `Scan` filtrado por `sk=PROFILE`, 100 itens por página, aceitável até cerca de 5 mil assinantes; o próximo passo é um índice secundário por janela de vencimento.
+
+### Porta de envio
+
+`Sender` em `src/messaging/`: `FakeSender` (padrão, grava na caixa de saída), `SesSender` e `WhatsAppSender`. A fábrica só devolve os reais quando `SENDING_ENABLED` é exatamente `true` e a configuração completa existe (`EMAIL_FROM`, `WHATSAPP_PHONE_NUMBER_ID`, nomes dos modelos, nome do parâmetro do token); no CDK, `sendingEnabled` exige todas as propriedades juntas ou o synth falha. O modo `SUBSCRIPTION_MODE=sandbox` é só do preview e o CDK falha se aparecer em produção. IAM de menor privilégio: leitura e escrita só na tabela de assinantes, `ssm:GetParameter` só nos parâmetros nomeados, `s3:GetObject` só em `editais.json` no resumo, `ses:SendEmail` só com envio ligado e só na identidade do domínio do remetente.
+
 ## Fallback
 
 Se a busca falha, a chave não existe, o token não existe ou a saída é inválida: a fonte `headless` fica `ignorado` ou `erro` em `meta.json`, o `editais.json` anterior permanece byte a byte e a página mostra o aviso de dado velho após 12 horas. Alarme `NoSuccessIn13h` avisa.
 
 ## Modelo de dados
+
+`Edital` ganhou os campos opcionais `extracao` (cada campo com `valor`, `confianca`, `status` `confirmado` ou `nao_confirmado`, `trecho` e `pagina`), `extracaoStatus` (`ok`, `parcial`, `nao_extraido`, `pendente`), `extracaoTentativas` e `extracaoMotivo`; o formato antigo sem esses campos continua válido (teste de contrato).
 
 `editais.json` é `{"editais":[Edital]}` (o formato antigo de array simples ainda é lido). `meta.json` traz `generatedAt`, `lastSuccessAt`, `sample`, `banner` opcional e `sources` com status por fonte (`ok`, `erro`, `ignorado`). Contratos em `src/core/schema.ts` (zod), compartilhados pelo pipeline e pelo cliente (teste de contrato `test/unit/web-data.test.ts`).
 
@@ -97,3 +155,7 @@ TypeScript estrito, ESM, imports relativos com `.js`. Interface em português, s
 | Entre a cópia de `editais.json` e a de `meta.json` os dois podem divergir por instantes (S3 não tem transação entre objetos) | A ordem é fixa e a página trata `meta` ausente ou antigo; a janela dura milissegundos |
 | Um preview só: a URL mostra a última branch implantada | Execuções do preview são serializadas por grupo de concorrência |
 | `edu.br` está na allowlist | A lista é um arquivo versionado, fácil de ajustar (D4, D5) |
+| O `Scan` do resumo não escala além de cerca de 5 mil assinantes | O limite está documentado; o próximo passo é um índice por janela de vencimento, sem custo fixo novo |
+| Entre o envio e a gravação da janela uma queda pode repetir uma mensagem | Entrega pelo menos uma vez, aceita e declarada; a lista de ids já enviados limita a repetição a esse caso raro |
+| CloudFront e Function URL não foram exercitados num deploy real nesta rodada | O preview da rodada e o smoke de assinatura (`e2e-preview/smoke.spec.ts`) são a primeira prova; falha leva ao plano alternativo descrito acima |
+| A extração depende de um id de modelo inferido | Variável `KIRO_EXTRACT_MODEL`, modelo de reserva e queda segura para "Não extraído" |

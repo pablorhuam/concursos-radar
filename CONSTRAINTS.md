@@ -1,6 +1,6 @@
 # CONSTRAINTS.md
 
-> Decisões aprovadas pelo dono em 2026-12-27. Linha de base medida em 2026-12-27.
+> Decisões aprovadas pelo dono em 2026-12-27. Linha de base medida em 2026-12-27 e remedida em 2026-12-28 (rodada de assinaturas e extração; os novos limites aguardam confirmação do dono na revisão do PR).
 
 ## Barra de qualidade
 
@@ -13,20 +13,30 @@
 | Síntese do CDK | `npm run synth` |
 | Regra estática de IaC (sem WAF, NAT, VPC, RDS, API Gateway, balanceador) | `npm run check:iac-rules` |
 | Varredura de segredos e ids de 12 dígitos | `npm run scan:secrets` |
-| Smoke do preview publicado | `PREVIEW_URL=<SiteUrl> npm run test:preview` |
+| Smoke do preview publicado, com filtros, campos e assinatura em modo de teste | `PREVIEW_URL=<SiteUrl> npm run test:preview` |
+| Extração: validação por campo, limiar 0,85, fallback e reprocessamento | `test/unit/extraction.test.ts`, `test/integration/extraction.test.ts`, `test/unit/headless-extract.test.ts` (dentro de `npm test`) |
+| Assinatura: cadastro, dupla confirmação, cancelamento, resumo e contrato cliente e servidor | `test/integration/subscriptions.test.ts`, `test/integration/web-assinatura-contract.test.ts`, `e2e/assinatura.spec.ts` |
+| Envio real desligado por padrão em todos os ambientes (`SENDING_ENABLED=false`) | `test/infra/subscriptions-infra.test.ts` (dentro de `npm test`) |
+| Documentos sem pergunta pendurada, sem travessão, sem id de conta e coerentes com o código | `test/infra/docs.test.ts` (dentro de `npm test`) |
 
 ## Limites que não podem regredir
 
 | Limite | Valor/linha de base | Como medir |
 |---|---|---|
-| Tamanho de `dist/web` | 483358 bytes (`app.js` 470288, 98797 gzip). Subiu 1977 bytes (+599 gzip) em relação a 481381: o esquema zod compartilhado ganhou os campos opcionais de extração que a página precisa ler | `npm run build && du -sb dist/web` |
-| Testes unitários, de integração e de infraestrutura | 373 testes em 24 arquivos | `npm test` |
-| Testes E2E | 57 (desktop e iPhone) | `npm run test:e2e` |
+| Tamanho de `dist/web` | 532226 bytes (`app.js` 504930, 109632 gzip), medido em 2026-12-28 depois de `npm run build`. Antes desta rodada: 481381 (PR #1) e 483358 (depois do esquema de extração). Subiu 50845 bytes em relação ao PR #1. Justificativa: filtros novos (`web/filters.ts`), bloco de cinco campos (`web/campos.ts`), telas de assinatura (`web/assinatura.ts`, `web/assinatura-view.ts`), a página `privacidade.html` e o esquema zod compartilhado com os campos de extração e de assinatura; o limite passa a ser "não crescer" a partir deste valor | `npm run build && du -sb dist/web` |
+| Testes unitários, de integração e de infraestrutura | 586 testes em 36 arquivos (eram 297 em 20 no PR #1) | `npm test` |
+| Testes E2E em Chromium real | 137 passam e 2 são pulados de propósito (capturas de tela só no projeto iPhone); eram 57 no PR #1 | `npm run test:e2e` |
 | Violações axe sérias ou críticas | 0 | `npm run test:e2e` |
-| Erros de console e de rede nos E2E | 0, com URL e status registrados | `network-console.log` anexado a cada teste |
+| Erros de console e de rede nos E2E | 0, com método, URL e status registrados; respostas esperadas (429, 503, 404, 400 e 500 nos testes de erro) são declaradas por teste | `network-console.log` anexado a cada teste |
+| Violações axe sérias ou críticas nas telas novas (filtros, cartão, assinar, confirmar, gerenciar, cancelar, privacidade) | 0 | `e2e/filtros-campos.spec.ts`, `e2e/assinatura.spec.ts` |
+| Envio real | Desligado: `SENDING_ENABLED=false` em todos os ambientes, e `SUBSCRIPTION_MODE=sandbox` recusado em produção | `test/infra/subscriptions-infra.test.ts` |
+| Contato em log | 0 ocorrências (teste vermelho quando vaza) | `test/integration/subscriptions.test.ts` |
+| Confiança mínima para confirmar um campo extraído | 0,85, com trecho-fonte conferido no texto | `test/unit/extraction.test.ts` |
+| Itens por resumo | No máximo 20 mais a linha "+N no site" | `test/integration/subscriptions.test.ts` |
 | Recursos proibidos nos templates | 0 | `npm run check:iac-rules` |
 | Alvos de toque e texto no iPhone | alvos de pelo menos 44 px, texto de pelo menos 16 px | `e2e/iphone.spec.ts` |
-| Custo AWS alvo | cerca de US$ 0,40 a 0,80 por mês (estimativa, `docs/COST.md`); teto US$ 5 com alerta | AWS Budgets em produção |
+| Custo AWS alvo | cerca de US$ 0,70 a 1,40 por mês depois desta rodada (estimativa, `docs/COST.md`; eram 0,40 a 0,80); teto US$ 5 com alerta. Só e-mail cabe no teto até cerca de 900 assinantes; WhatsApp passa do teto e não aparece no AWS Budgets (orçamento de mensagens próprio, `docs/COST.md`) | AWS Budgets em produção e fatura do provedor de mensagens |
+| Créditos Kiro da extração | Cerca de 690 por mês com Opus 5.5 (estimativa, faixa 345 a 1380), fora da conta AWS | Linha `Credits` do primeiro run (`docs/RUNBOOK.md`, seção 14) |
 | Recência | dia 30 entra, dia 31 sai | `test/unit/recency.test.ts` |
 | Aviso de dado velho | acima de 12 horas (exatamente 12 horas não é velho) | `test/unit/format.test.ts` e E2E |
 
@@ -42,6 +52,8 @@ Mudança que piora um limite só entra com justificativa explícita e aprovaçã
 | `npm run synth` e `check:iac-rules` | sim | sim | bloqueia |
 | `npm run scan:secrets` | sim | sim | bloqueia |
 | `npm run test:preview` | sim, contra a URL publicada | sim, após o deploy do preview (`preview-deploy.yml`) | bloqueia |
+| Checagens de extração, assinatura, envio desligado e documentos | sim (dentro de `npm test`) | sim | bloqueia |
+| Execução real da extração e envio real | não, nunca sem aprovação do dono | não | não bloqueia; depende do dono (`docs/RUNBOOK.md`) |
 | Revisão de PR com Kiro headless | não | sim, precisa de `KIRO_API_KEY` | achados tratados antes do merge |
 | Deploy de produção | não | não | manual pelo dono |
 
@@ -51,6 +63,9 @@ Nenhum job tem `continue-on-error` (verificado em `test/infra/workflows.test.ts`
 
 | Limitação | Mitigação |
 |---|---|
-| O tamanho do `app.js` (468 KB bruto) é a linha de base atual, não uma meta | O limite é "não crescer"; otimizar é trabalho separado com medição antes e depois |
+| O tamanho do `app.js` (493 KB bruto) é a linha de base atual, não uma meta | O limite é "não crescer"; otimizar é trabalho separado com medição antes e depois |
 | Safari real do iOS fora do alcance dos testes automáticos | Chromium com viewport e user agent de iPhone; checagem manual em iPhone real fica registrada como não testada em `docs/ACCEPTANCE.md` |
 | Custo do Kiro depende do plano do dono | `docs/COST.md` separa a conta AWS dos créditos Kiro e declara a faixa como estimativa |
+| A extração real, o envio real e o preview desta rodada não foram exercitados nesta sessão | As linhas correspondentes de `docs/ACCEPTANCE.md` ficam "não testado" ou "parcial" com o motivo; a execução real depende de credenciais do dono e é bloqueante só depois que ele as cadastrar |
+| O custo de mensageria do WhatsApp não é vigiado pelo AWS Budgets | `docs/COST.md` propõe orçamento mensal de mensagens com alarme antes de ligar o canal; o envio real continua desligado |
+| Os limites de contagem de testes só sobem | Remover teste exige justificativa no PR; a contagem é remedida a cada rodada |

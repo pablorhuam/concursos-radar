@@ -16,6 +16,10 @@ Passos operacionais do concursos-radar. A região é sempre us-east-1. Nenhum id
 | Role de coleta | `concursos-radar-github-collect` |
 | Budget (produção, só com e-mail de alerta) | `concursos-radar-monthly-usd-5` |
 | Métrica customizada | namespace `ConcursosRadar`, nome `PublishSuccess` |
+| Tabela de assinantes | `concursos-radar-<stage>-subscribers` (chaves `pk` e `sk`, TTL `ttl`) |
+| Lambda da API de assinatura | `concursos-radar-<stage>-api` (Function URL atrás do CloudFront em `/api/*`) |
+| Lambda do resumo agendado | `concursos-radar-<stage>-digest` |
+| Schedule do resumo | `concursos-radar-<stage>-subscriptions-digest`, minuto 30 de cada seis horas |
 | Saídas das stacks | `SiteUrl`, `SiteBucketName`, `PipelineFunctionName`, `DispatchTokenParameterName`; stack compartilhada: `PreviewDeployRoleArn`, `CollectRoleArn` |
 
 Preview implantado: `SiteUrl` https://defla2kt876fq.cloudfront.net (URL pública, não é segredo). O provedor OIDC da conta foi reutilizado, não recriado. Os dados de amostra foram semeados com `npm run seed:sample`.
@@ -111,3 +115,77 @@ Depois de corrigir a causa, esvazie as mensagens da DLQ. Uma execução com falh
 ## 9. Lock de execução
 
 Cada execução grava o item `lock#pipeline` na tabela `concursos-radar-<stage>-items` com `owner`, `expiresAt` (agora mais 360 segundos) e `ttl`, e o apaga ao terminar (em `finally`). Se outra execução está com o lock válido, a nova registra "lock held by another run, exiting without changes" no log e termina sem alterar dados. Num ingest bloqueado, os arquivos de `inbox/` ficam e a próxima execução os lê (o inbox expira em 7 dias). Se uma execução cair no meio, o lock vence sozinho em até 6 minutos. Para liberar na hora, apague o item `lock#pipeline` da tabela.
+
+## 10. Variáveis do repositório da extração e da assinatura (nomes exatos)
+
+Variáveis do Actions (não são segredos). Conferir um a um contra as configurações do repositório antes de rodar a coleta e registrar a conferência.
+
+| Variável | Usada por | Valor |
+|---|---|---|
+| `SITE_URL` | `collect-headless.yml` | URL pública do site (saída `SiteUrl`), para o workflow ler o `editais.json` publicado e extrair só o que falta. Sem ela, só os candidatos novos são processados |
+| `KIRO_EXTRACT_MODEL` | `collect-headless.yml`, `scripts/headless-extract.sh` | Id do modelo da extração. Padrão do script: `claude-opus-5.5` |
+| `KIRO_EXTRACT_FALLBACK_MODEL` | os mesmos | Modelo de reserva. Padrão: `claude-sonnet-5.5` |
+| `PRIVACY_CONTACT_EMAIL` | Nenhum código a lê hoje | Canal de contato do titular (decisão D19, `docs/LGPD.md`). O dono informa o valor; antes de ligar o envio real, esse e-mail precisa estar publicado em `web/privacidade.html` |
+
+Aviso sobre os ids dos modelos: a documentação do Kiro (https://kiro.dev/docs/models/) traz literalmente só `claude-opus-4.8` como id de linha de comando. `claude-opus-5.5` e `claude-sonnet-5.5` seguem o mesmo padrão, mas são **inferidos**. Na primeira execução real, confira no log do workflow se o modelo foi aceito e leia a linha `Credits` (seção 14). Se for recusado, o script cai no modelo de reserva e, se os dois falharem, os editais ficam "Não extraído" e a publicação segue. Para trocar, defina `KIRO_EXTRACT_MODEL`; `claude-opus-4.8` é o único id comprovado.
+
+## 11. Ligar o envio real (só depois da aprovação do dono)
+
+O envio real está desligado em todos os ambientes (`SENDING_ENABLED=false`, padrão fixo no CDK). O agente nunca liga, nunca envia nada real e nunca usa o endereço ou o número do dono para teste sem uma aprovação escrita do dono. Sem aprovação, este passo não é executado.
+
+Nomes que precisam existir (só nomes; valores são do dono):
+
+| Onde | Nome | Quem cria | Observação |
+|---|---|---|---|
+| Parâmetro SSM | `/concursos-radar/<stage>/subscriptions-pepper` | dono | 32 ou mais caracteres aleatórios; obrigatório fora do modo de teste |
+| Parâmetro SSM | `/concursos-radar/<stage>/whatsapp-token` | dono | Token da API do WhatsApp; só lido com o envio ligado |
+| Parâmetro SSM | `/concursos-radar/<stage>/site-url` | a stack | URL pública; a IaC o cria |
+| Propriedade da stack | `sendingEnabled` | dono, por commit revisado | Só o valor `true` liga; exige as quatro propriedades abaixo juntas, senão o `cdk synth` falha |
+| Propriedade da stack | `emailFrom` | dono | Endereço remetente de uma identidade verificada no SES; a IAM só permite `ses:SendEmail` nessa identidade |
+| Propriedade da stack | `whatsappPhoneNumberId` | dono | Id do número da API do WhatsApp |
+| Propriedade da stack | `whatsappTemplateConfirm` | dono | Nome do modelo aprovado de confirmação |
+| Propriedade da stack | `whatsappTemplateDigest` | dono | Nome do modelo aprovado do resumo |
+| Ambiente da Lambda (derivado) | `SENDING_ENABLED`, `EMAIL_FROM`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_TEMPLATE_CONFIRM`, `WHATSAPP_TEMPLATE_DIGEST`, `WHATSAPP_TOKEN_PARAM`, `PEPPER_PARAM`, `SITE_URL_PARAM` | a stack | Não se edita na mão; opcionais `SES_CONFIGURATION_SET`, `WHATSAPP_LANGUAGE` (`pt_BR`) e `WHATSAPP_GRAPH_VERSION` |
+| Variável do repositório | `PRIVACY_CONTACT_EMAIL` | dono | Ver seção 10 |
+
+`infra/bin/app.ts` não lê essas propriedades de contexto de propósito: ligar o envio exige um commit que as passe à `SiteStack`, o que obriga uma revisão do PR e deixa o registro no histórico. Não há comando de linha que ligue o envio por acidente.
+
+Ordem, sem pular passos:
+
+1. Aprovação escrita do dono para ligar o envio, dizendo o canal (e-mail, WhatsApp ou os dois) e o orçamento mensal de mensagens. Leia `docs/COST.md`: o WhatsApp custa fora da conta AWS e não aparece no AWS Budgets.
+2. Controlador e contato: o dono define `PRIVACY_CONTACT_EMAIL`, o e-mail é publicado em `web/privacidade.html` e o PR que fizer isso atualiza `docs/LGPD.md` no mesmo commit.
+3. E-mail: verifique a identidade (domínio ou endereço) no SES, tire a conta do sandbox do SES e crie, se quiser, um conjunto de configuração.
+4. WhatsApp: conta da plataforma, número, verificação do negócio e modelos de confirmação e de resumo aprovados pela Meta (a categoria é decidida pela Meta). Corpo dos modelos conforme `OutboundMessage.whatsappParams` em `src/messaging/`.
+5. Crie os parâmetros SSM acima (`subscriptions-pepper` e `whatsapp-token`) como SecureString.
+6. Checklist de nomes: liste os nomes que o código e a CI esperam (esta seção e a seção 2), compare um a um com o que está cadastrado e registre a conferência no PR. Nome divergente se corrige antes de rodar.
+7. Abra um PR que passe as propriedades à `SiteStack`; rode `npm run synth` e `npm test` (o teste de infraestrutura confere o conjunto de permissões) e leia o `cdk diff`.
+8. Só depois de o dono dizer "pode ligar", implante. O primeiro envio é para o endereço do próprio dono, com a frase dele autorizando esse endereço.
+9. Confirme: o cadastro deixa de responder 503, a confirmação chega, o cancelamento funciona em um toque e `/api/sandbox/outbox` responde 404 (produção nunca é modo de teste).
+10. Reversão: apague as propriedades (ou `sendingEnabled`) e reimplante; o cadastro volta a responder 503 e nada mais é enviado. Mensagens já enviadas não se desfazem.
+
+## 12. Modo de teste do preview
+
+O preview roda com `SUBSCRIPTION_MODE=sandbox` e envio desligado: o link de confirmação aparece na tela, a mensagem vai para uma caixa de saída falsa e um aviso diz que nenhuma mensagem é enviada. O CDK recusa esse modo em produção.
+
+- Ler a caixa de saída: na própria tela de gerenciamento do preview, ou a rota `GET /api/sandbox/outbox` do site, com o parâmetro `manageToken` na consulta (as 50 mensagens mais novas, contato mascarado, sete dias). Em produção a rota responde 404.
+- Smoke do preview: `PREVIEW_URL=<SiteUrl> npm run test:preview`. Ele se recusa a rodar se `/api/status` não disser `sandbox:true`, usa contatos fictícios (`example.invalid` e `+15555550123`) e nunca toca em endereço real.
+
+## 13. Remover um assinante e reprocessar extrações
+
+Remover um assinante (pedido do titular):
+
+1. Peça que o titular cancele pelo link de qualquer mensagem (apaga o contato na hora). Sem o link, o dono localiza o perfil na tabela `concursos-radar-<stage>-subscribers` pelo `pk` `SUB#<id>`.
+2. Para apagar o perfil inteiro: `aws dynamodb delete-item` em `pk=SUB#<id>`, `sk=PROFILE`, e nos itens `OUT#...` do mesmo `pk`. Use sua sessão AWS; nada de valores neste repositório.
+3. O item de supressão `SUPP#<hmac>` (só hash) evita que a pessoa receba de novo. Só o apague a pedido explícito do titular, sabendo que isso permite um novo cadastro.
+4. Registre o pedido e o prazo (15 dias, `docs/LGPD.md`).
+
+Reprocessar extrações que falharam:
+
+1. Um edital `nao_extraido` volta sozinho à fila a cada execução, até 3 tentativas (`extracaoTentativas`).
+2. Reabrir um edital que gastou as 3 tentativas exige zerar `extracaoTentativas` do item no `editais.json` publicado. Não existe comando pronto para isso: é um passo manual do dono, seguido da coleta manual (seção 6). Depois de trocar o modelo ou o prompt, faça isto uma vez e observe a linha `Credits`.
+3. Falha em todos os documentos (código 10 do `scripts/headless-extract.sh`, aviso no workflow) não gasta tentativa e não impede a publicação.
+
+## 14. Ler a linha Credits e reverter o preview
+
+- Créditos: o `scripts/headless-extract.sh` copia a linha `Credits: N` que o Kiro 3.14.0 ou mais novo imprime no stderr para `out/extract-credits.log`, com a chave do edital e o modelo, e o workflow a mostra no log do passo de extração (`Credits lines: N`). Some os valores e divida pelo número de chamadas: esse é o P1 de `docs/COST.md`. Registre a diferença ali.
+- Reverter o preview: o preview é uma stack só. Para voltar à versão anterior, dê um novo push com o commit anterior na branch `feat/**` (o workflow reimplanta) ou rode `npx cdk deploy concursos-radar-preview` no commit anterior. Para remover o preview inteiro: `npx cdk destroy concursos-radar-preview`; a tabela de assinantes do preview é destruída junto (política DESTROY), a de produção é RETAIN.

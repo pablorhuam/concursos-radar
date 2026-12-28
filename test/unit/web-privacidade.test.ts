@@ -25,4 +25,7 @@ describe("privacy page", () => {
   it("covers purpose, legal basis, retention, rights and security", () => {
     for (const w of ["consentimento", "art. 7º, I", "art. 18", "ANPD", "Amazon SES", "HTTPS", "nunca é gravado em registros técnicos"]) expect(page).toContain(w);
   });
+  it("names the controller and the interim contact path (docs/LGPD.md decision)", () => {
+    for (const w of ["responsável pelo tratamento é o dono deste site", "antes de o envio real ser ligado", "issues do repositório"]) expect(page).toContain(w);
+  });
 });
