@@ -8,7 +8,7 @@ import type { Edital } from "../../src/core/types.js";
 const NOW = new Date("2025-06-15T15:00:00Z");
 const GOV = "https://www.gov.br/exemplo/concurso-2025/resumo";
 const OFF = "https://noticias.exemplo-privado.com/concurso-2025";
-const PAGE = "Concurso Exemplo 2025. Remuneracao inicial de R$ 4.321,50 a R$ 6.100,00 conforme o edital. Inscricoes de 01/07/2025 ate 31/07/2025.";
+const PAGE = "Orgao Federal de Exemplo. Concurso Exemplo 2025. Remuneracao inicial de R$ 4.321,50 a R$ 6.100,00 conforme o edital. Inscricoes de 01/07/2025 ate 31/07/2025.";
 const QUOTE = "Remuneracao inicial de R$ 4.321,50 a R$ 6.100,00";
 
 const base = (over: Partial<Edital> = {}): Edital =>
@@ -37,7 +37,7 @@ const rem = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const sources = (m: Record<string, string | undefined> = { [GOV]: PAGE }) => new Map(Object.entries(m));
-const validate = (dados: unknown, src = sources()) => validateSearch(dados, { now: NOW, publicadoEm: "2025-06-10", sources: src });
+const validate = (dados: unknown, src = sources()) => validateSearch(dados, { now: NOW, publicadoEm: "2025-06-10", sources: src, orgao: "Orgao Federal de Exemplo" });
 
 describe("validateSearch (field-level validation of untrusted search output)", () => {
   it("(a) a field with source, quote found in the page and allowlisted host is confirmado with origem busca and fonteUrl", () => {

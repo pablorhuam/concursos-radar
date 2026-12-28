@@ -34,7 +34,7 @@ function sourceUrlsOf(dados) {
   return [...out];
 }
 
-export async function run({ outDir, fetchImpl = fetch, resolveImpl } = {}) {
+export async function run({ outDir, fetchImpl, resolveImpl } = {}) {
   const searchDir = join(outDir, "searches");
   const textDir = join(outDir, "search-text");
   mkdirSync(textDir, { recursive: true });
@@ -57,7 +57,7 @@ export async function run({ outDir, fetchImpl = fetch, resolveImpl } = {}) {
   const manifest = [];
   for (const url of urls) {
     const key = documentKey(url);
-    const r = await fetchDocument(url, { fetchImpl, robotsCache, publicHttps: true, ...(resolveImpl ? { resolveImpl } : {}) });
+    const r = await fetchDocument(url, { ...(fetchImpl ? { fetchImpl } : {}), robotsCache, publicHttps: true, ...(resolveImpl ? { resolveImpl } : {}) });
     if (r.text !== undefined) {
       writeFileSync(join(textDir, `${key}.txt`), r.text);
       manifest.push({ key, url, status: "ok", bytes: Buffer.byteLength(r.text), reason: "" });

@@ -10,7 +10,7 @@ const URL_A = "https://www.gov.br/exemplo/concurso-2025";
 const KEY_A = documentKey(URL_A);
 const SRC = "https://www.gov.br/exemplo/concurso-2025/resumo";
 const SRC_OFF = "https://noticias.exemplo-privado.com/concurso-2025";
-const PAGE = "Concurso Exemplo 2025. Remuneracao inicial de R$ 4.321,50 a R$ 6.100,00 conforme o edital.";
+const PAGE = "Orgao Federal de Exemplo. Concurso Exemplo 2025. Remuneracao inicial de R$ 4.321,50 a R$ 6.100,00 conforme o edital.";
 const QUOTE = "Remuneracao inicial de R$ 4.321,50 a R$ 6.100,00";
 const SEARCHES = "inbox/searches/";
 const SEARCH_TEXT = "inbox/search-text/";
@@ -60,6 +60,19 @@ describe("search fallback ingest (fake ports, fake search output)", () => {
     expect(e.extracao?.remuneracao?.confianca).toBeGreaterThanOrEqual(0.85);
     expect([...t.objects.files.keys()].filter((k) => k.startsWith("inbox/"))).toEqual([]);
     expect([...t.items.rows.values()][0]?.edital.extracao?.remuneracao?.origem).toBe("busca");
+  });
+
+  it("hardening: a page that names neither the orgao nor the edital number never confirms (handler passes the edital identity)", async () => {
+    const t = setup();
+    t.seedCandidates(item());
+    await t.ingest();
+    t.seedCandidates(item());
+    t.seedSearch(KEY_A, { id: KEY_A, dados: { remuneracao: rem() } });
+    t.seedPage(SRC, `Pagina de outro orgao. ${QUOTE} conforme o edital.`);
+    await t.ingest();
+    const c = (t.served()[0] as Edital).extracao?.remuneracao;
+    expect(c).toMatchObject({ status: "nao_confirmado", origem: "busca" });
+    expect(c?.confianca).toBeLessThanOrEqual(0.84);
   });
 
   it("(b) a field without source, without quote or with an invalid URL stays absent, and publication continues", async () => {

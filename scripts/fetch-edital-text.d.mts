@@ -6,6 +6,11 @@ export const MAX_CHARS: number;
 export function isAllowedUrl(raw: string, allowed?: { suffixes: string[]; hosts: string[] }): boolean;
 export function isPublicHttpsUrl(raw: string): boolean;
 export function isPrivateAddress(addr: string): boolean;
+export type LookupList = Array<{ address: string; family: number }>;
+export function guardedLookup(
+  lookupImpl?: (host: string) => Promise<LookupList>,
+): (host: string, options: unknown, callback?: (err: Error | null, address?: unknown, family?: number) => void) => void;
+export function pinnedFetch(url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }, opts?: { lookupImpl?: (host: string) => Promise<LookupList> }): Promise<Response>;
 export function documentKey(url: string): string;
 export function needsExtraction(e: { extracaoStatus?: string; extracaoTentativas?: number }): boolean;
 export function selectCandidates(

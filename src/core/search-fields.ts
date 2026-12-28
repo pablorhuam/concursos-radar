@@ -1,5 +1,6 @@
 import { isAllowedUrl } from "./allowlist.js";
 import { CONFIDENCE_PUBLISH, CONFIDENCE_UNVERIFIED_CAP, normalizeWhitespace, validateExtraction } from "./extraction.js";
+import { normalizeText } from "./normalize.js";
 import { extracaoSchema } from "./schema.js";
 import type { Edital, Extracao } from "./types.js";
 
@@ -27,6 +28,10 @@ export interface SearchValidateOptions {
   publicadoEm?: string;
   /** Downloaded page text per fonteUrl. A missing or undefined entry means the page could not be read. */
   sources: ReadonlyMap<string, string | undefined>;
+  /** Edital identity: a value is confirmado only if the page text mentions the orgao or the edital number. */
+  orgao?: string;
+  numeroEdital?: string;
+  anoEdital?: number;
 }
 
 export interface SearchResult {
@@ -59,6 +64,67 @@ export function sourceUrlsOf(dados: unknown, max = 5): string[] {
     if (out.size >= max) break;
   }
   return [...out];
+}
+
+const MONTHS = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+/** True when the ISO day (yyyy-mm-dd) is written in the quote as dd/mm/yyyy, "d de <mes> de yyyy" or yyyy-mm-dd. */
+function dateInQuote(iso: string, quote: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!m) return false;
+  const [, y, mo, d] = m as unknown as [string, string, string, string];
+  const day = String(Number(d));
+  const month = Number(mo);
+  if (quote.includes(`${y}-${mo}-${d}`)) return true;
+  const slash = new RegExp(`(?<!\\d)0?${day}/0?${month}/${y}(?!\\d)`);
+  if (slash.test(quote)) return true;
+  const name = MONTHS[month - 1];
+  const written = new RegExp(`(?<!\\d)0?${day}\\s*(?:o|º|°)?\\s+de\\s+${name}\\s+de\\s+${y}(?!\\d)`);
+  return written.test(normalizeAccents(quote));
+}
+
+function normalizeAccents(s: string): string {
+  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ");
+}
+
+/** True when the amount appears in the quote by its digits with pt-BR separators (1.234,50 or 1234,50; 70 or 70,00). */
+function moneyInQuote(n: number, quote: string): boolean {
+  const cents = Math.round(n * 100);
+  const int = Math.floor(cents / 100);
+  const frac = String(cents % 100).padStart(2, "0");
+  const plain = String(int);
+  const grouped = plain.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const forms = new Set([`${plain},${frac}`, `${grouped},${frac}`]);
+  if (frac === "00") {
+    forms.add(plain);
+    forms.add(grouped);
+  }
+  for (const f of forms) {
+    const re = new RegExp(`(?<![\\d.,])${f.replace(/\./g, "\\.")}(?![\\d]|[.,]\\d)`);
+    if (re.test(quote)) return true;
+  }
+  return false;
+}
+
+/** Every value of the field (both ends of a range, every level of a fee table) must be written in the quote. */
+export function valueInQuote(field: SearchField, valor: unknown, quote: string): boolean {
+  const q = quote.replace(/\u00a0/g, " ");
+  if (typeof valor === "string") return dateInQuote(valor, q);
+  if (valor === null || typeof valor !== "object") return false;
+  const v = valor as Record<string, unknown>;
+  if (field === "dataProva") return typeof v["de"] === "string" && typeof v["ate"] === "string" && dateInQuote(v["de"], q) && dateInQuote(v["ate"], q);
+  const nums = [v["min"], v["max"], ...(Array.isArray(v["porNivel"]) ? (v["porNivel"] as Array<{ valor?: unknown }>).map((p) => p.valor) : [])];
+  return nums.every((n) => typeof n === "number" && moneyInQuote(n, q));
+}
+
+/** The page text names this edital: its orgao (normalized comparison) or its number (with the year). */
+function pageMentionsEdital(text: string, opts: SearchValidateOptions): boolean {
+  const page = normalizeText(text);
+  if (opts.orgao && normalizeText(opts.orgao).length >= 3 && page.includes(normalizeText(opts.orgao))) return true;
+  const numero = opts.numeroEdital ? normalizeText(opts.numeroEdital) : "";
+  if (numero.length >= 4 && page.includes(numero)) return true;
+  if (numero && opts.anoEdital && page.includes(normalizeText(`${opts.numeroEdital}/${opts.anoEdital}`))) return true;
+  return false;
 }
 
 export function validateSearch(raw: unknown, opts: SearchValidateOptions): SearchResult {
@@ -97,9 +163,28 @@ export function validateSearch(raw: unknown, opts: SearchValidateOptions): Searc
     issues.push(...res.issues);
     const onAllowlist = isAllowedUrl(url);
     if (!onAllowlist) issues.push(`${f}:fonte_fora_da_lista`);
+    let status: string = c.status;
+    let confianca = c.confianca;
+    const cap = (max: number): void => {
+      status = "nao_confirmado";
+      confianca = Math.min(confianca, max);
+    };
+    if (!onAllowlist) cap(CONFIDENCE_OFF_ALLOWLIST_CAP);
+    if (status === "confirmado" && !valueInQuote(f, c.valor, trecho)) {
+      issues.push(`${f}:valor_fora_do_trecho`);
+      cap(CONFIDENCE_UNVERIFIED_CAP);
+    }
+    if (status === "confirmado") {
+      const page = opts.sources.get(url);
+      if (page === undefined || !pageMentionsEdital(page, opts)) {
+        issues.push(`${f}:pagina_de_outro_concurso`);
+        cap(CONFIDENCE_OFF_ALLOWLIST_CAP);
+      }
+    }
     found[f] = {
       ...c,
-      ...(onAllowlist ? {} : { status: "nao_confirmado", confianca: Math.min(c.confianca, CONFIDENCE_OFF_ALLOWLIST_CAP) }),
+      status,
+      confianca,
       origem: "busca",
       fonteUrl: url,
     };
@@ -144,10 +229,18 @@ function demoteContradictions(next: Mutable, edital: Edital): void {
   }
 }
 
+/** A deterministic source already reported the value: legacy dates and the cargos' remuneracao. Search never replaces it. */
+function hasLegacy(edital: Edital, f: SearchField): boolean {
+  if (f === "inscricoesDe") return Boolean(edital.inscricoesDe);
+  if (f === "inscricoesAte") return Boolean(edital.inscricoesAte);
+  if (f === "remuneracao") return edital.cargos.some((c) => typeof c.remuneracao === "number");
+  return false;
+}
+
 /**
  * Merge a search result into an edital. Rules:
  * - Only fields ABSENT from edital.extracao are filled, and never when a deterministic source already reported
- *   the value (legacy inscricoesDe / inscricoesAte). An edital value, even nao_confirmado, is never overwritten.
+ *   the value (legacy inscricoesDe / inscricoesAte / cargos[].remuneracao). An edital value, even nao_confirmado, is never overwritten.
  * - The one exception is a busca value that is still nao_confirmado: a later confirmado busca value replaces it.
  * - id, urlOriginal, status and every legacy field are never changed.
  * - extracaoStatus is left alone: needsExtraction keeps retrying the edital itself, and a later edital value wins.
@@ -161,7 +254,7 @@ export function applySearch(edital: Edital, result: SearchResult, meta: { now: D
   for (const f of SEARCH_FIELDS) {
     const incoming = result.extracao[f];
     if (!incoming) continue;
-    if ((f === "inscricoesDe" && edital.inscricoesDe) || (f === "inscricoesAte" && edital.inscricoesAte)) continue;
+    if (hasLegacy(edital, f)) continue;
     const old = prev[f];
     const replaceable = old?.origem === "busca" && old.status === "nao_confirmado" && incoming.status === "confirmado";
     if (old && !replaceable) continue;

@@ -47,26 +47,27 @@ function listOf(json) {
 
 const has = (v) => v !== undefined && v !== null;
 
-/** Searched fields the edital still lacks: absent in extracao and without a legacy value. */
-function missingOfPublished(e) {
+/** A busca value that is still nao_confirmado does not count as present: a later search may upgrade it. */
+const present = (v) => has(v) && !(v?.origem === "busca" && v?.status === "nao_confirmado");
+
+/** Legacy remuneracao (deterministic source): any cargo with a numeric remuneracao. */
+const legacyRemuneracao = (e) => Array.isArray(e.cargos) && e.cargos.some((c) => typeof c?.remuneracao === "number");
+
+/** Searched fields the edital (or candidate) still lacks: no value in `dados` and no legacy value. */
+function missingOf(e, dados) {
   return SEARCH_FIELDS.filter((f) => {
-    if (has(e.extracao?.[f])) return false;
+    if (present(dados[f])) return false;
     if (f === "inscricoesDe" && has(e.inscricoesDe)) return false;
     if (f === "inscricoesAte" && has(e.inscricoesAte)) return false;
+    if (f === "remuneracao" && legacyRemuneracao(e)) return false;
     return true;
   });
 }
 
+const missingOfPublished = (e) => missingOf(e, e.extracao && typeof e.extracao === "object" ? e.extracao : {});
+
 /** Same for a candidate that has no published row: what the raw extraction file of this run gave. */
-function missingOfCandidate(c, raw) {
-  const dados = raw?.dados && typeof raw.dados === "object" ? raw.dados : {};
-  return SEARCH_FIELDS.filter((f) => {
-    if (has(dados[f])) return false;
-    if (f === "inscricoesDe" && has(c.inscricoesDe)) return false;
-    if (f === "inscricoesAte" && has(c.inscricoesAte)) return false;
-    return true;
-  });
-}
+const missingOfCandidate = (c, raw) => missingOf(c, raw?.dados && typeof raw.dados === "object" ? raw.dados : {});
 
 /**
  * published: rows of the site's editais.json; candidates: this run's collector output;

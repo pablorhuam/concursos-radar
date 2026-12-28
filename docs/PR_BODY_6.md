@@ -53,6 +53,14 @@ Esta branch parte dos commits que já corrigem o que a coleta real mostrou: o sm
 - `extracaoStatus` não muda com a busca, para a extração do edital continuar sendo tentada.
 - O bundle cresce um pouco (`web/campos.ts`, `web/app.ts`, `web/styles.css`); o limite de `dist/web` está em `CONSTRAINTS.md`.
 
+## Endurecimento após a revisão 1 e a refutação
+
+Corrigidos, cada um com teste vermelho antes (`.agents/tasks/task-busca-campos-faltantes/red-green.md`): C1 legado vence busca, C2 valor dentro do trecho, página do mesmo concurso, C3 filtro de endereço em bytes, checagem no `lookup` da conexão (`node:https`, portável, sem dependência nova), e seleção que volta a buscar campo de busca `nao_confirmado`.
+
+Não corrigidos, com justificativa:
+- Item 6 (link `nao_confirmado` para fonte fora da allowlist): o dono exigiu mostrar valores `nao_confirmado` com o link da fonte. O link mostra só o host, é só https e usa `rel="noopener noreferrer"`; o card sempre pede conferência.
+- C5 parcial (teto de 20 arquivos na ingestão): cada edital tem no máximo 3 tentativas e a seleção entrega no máximo 5 por execução, então o teto de 20 não é alcançável pelo fluxo normal; ele só protege contra lixo no bucket.
+
 ## Não testado
 
 - Execução real do `kiro-cli` com `web_search` e downloads reais da web: só depois do merge na `main` (a role de coleta só confia na `main`) e com `KIRO_API_KEY`.

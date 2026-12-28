@@ -356,7 +356,7 @@ async function applySearches(objects: ObjectStore, editais: Edital[], now: Date,
       const bytes = await objects.get(textKey);
       sources.set(url, bytes && bytes.byteLength <= MAX_SEARCH_TEXT_BYTES ? Buffer.from(bytes).toString("utf8") : undefined);
     }
-    const result = parsed.falha !== undefined || parsed.dados === undefined ? { extracao: {}, issues: ["saida_invalida"] } : validateSearch(parsed.dados, { now, publicadoEm: edital.publicadoEm, sources });
+    const result = parsed.falha !== undefined || parsed.dados === undefined ? { extracao: {}, issues: ["saida_invalida"] } : validateSearch(parsed.dados, { now, publicadoEm: edital.publicadoEm, sources, orgao: edital.orgao, ...(edital.numeroEdital ? { numeroEdital: edital.numeroEdital } : {}), ...(edital.anoEdital ? { anoEdital: edital.anoEdital } : {}) });
     next[idx] = applySearch(edital, result, { now });
     out.applied += 1;
     log("search validated", { key: parsed.id, campos: Object.keys(result.extracao), issues: result.issues.slice(0, 20) });

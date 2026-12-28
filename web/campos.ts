@@ -94,13 +94,14 @@ function viaBusca(x: Campo<unknown>): string | undefined {
 }
 
 /**
- * Which value to show. A confirmed extraction wins. Otherwise the legacy value (reported by the deterministic
- * source) is shown as confirmed. Only when neither exists is an unconfirmed extraction shown, and then labelled so.
+ * Which value to show. A confirmed extraction read in the edital wins. Then the legacy value (reported by the
+ * deterministic source) is shown as confirmed: a busca value never takes its place. Only then a busca or unconfirmed
+ * extraction is shown, labelled as such.
  */
 function pick<T>(ex: Campo<T>, legacy: T | undefined): Picked<T> | undefined {
-  if (ex?.status === "confirmado") return { valor: ex.valor, estado: "confirmado", ia: true, busca: viaBusca(ex) };
+  if (ex?.status === "confirmado" && ex.origem !== "busca") return { valor: ex.valor, estado: "confirmado", ia: true };
   if (legacy !== undefined) return { valor: legacy, estado: "confirmado", ia: false };
-  if (ex) return { valor: ex.valor, estado: "nao_confirmado", ia: true, busca: viaBusca(ex) };
+  if (ex) return { valor: ex.valor, estado: ex.status, ia: true, busca: viaBusca(ex) };
   return undefined;
 }
 
