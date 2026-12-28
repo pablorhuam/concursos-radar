@@ -65,7 +65,7 @@ Não corrigidos, com justificativa:
 
 Cada item com teste vermelho antes e verde depois (`test/unit/search-hardening-v2.test.ts`, linhas Z21 a Z26 em `docs/ACCEPTANCE.md`; evidência em `.agents/tasks/task-busca-campos-faltantes/red-green.md`):
 1. `htmlToText` corta o HTML em 2 milhões de caracteres e remove script, style e comentários em passada linear (antes 7,7 s com 640 KB de `<script>` sem fechar; agora abaixo de 1 s).
-2. Dinheiro só confirma com `R$` ou `reais` ao lado do número ("Lei 70 de 2020" e "3.000 candidatos" não confirmam mais).
+2. Dinheiro só confirma com `R$` ou `reais` ao lado do número ("Lei 70 de 2020" e "3.000 candidatos" não confirmam mais). Correção posterior: o segundo número de uma faixa só vale com o mesmo formato monetário do primeiro (",dd") ou seguido de "reais", e nunca seguido de outra palavra; "R$ 700,00 e 70 vagas", "R$ 320 e 2 vagas" e "R$ 1.500,00 a 10 dias" deixaram de confirmar 70, 2 e 10.
 3. Identidade da página: órgão em palavras inteiras (SES não casa em "sessões") e, havendo número de edital, o número com ano (09/2026 não casa 01/2026); senão `nao_confirmado`.
 4. `robots.txt` é lido em fluxo com teto de 500 KB.
 5. Caminho de sucesso do `pinnedFetch` testado por transporte injetável contra servidor local (200, cabeçalhos, redirecionamento revalidado, teto de 15 MB). Não testado: TLS real com certificado autoassinado (sem `openssl` no ambiente, sem chave no repositório).

@@ -47,6 +47,18 @@ describe("issue 2: money needs a currency anchor", () => {
     expect(valueInQuote("taxaInscricao", { min: 70, max: 70 }, "Taxa de 70 reais")).toBe(true);
     expect(valueInQuote("remuneracao", { min: 4000, max: 6000 }, "de R$ 4.000,00 a 6.000,00")).toBe(true);
   });
+  it("a range's second amount needs a currency form: a count of vagas, dias or horas is not money", () => {
+    expect(valueInQuote("taxaInscricao", { min: 70, max: 70 }, "R$ 700,00 e 70 vagas")).toBe(false);
+    expect(valueInQuote("taxaInscricao", { min: 2, max: 2 }, "R$ 320 e 2 vagas")).toBe(false);
+    expect(valueInQuote("taxaInscricao", { min: 10, max: 10 }, "R$ 1.500,00 a 10 dias")).toBe(false);
+  });
+  it("legitimate ranges keep confirming", () => {
+    expect(valueInQuote("taxaInscricao", { min: 150, max: 320 }, "R$ 150,00 a R$ 320,00")).toBe(true);
+    expect(valueInQuote("taxaInscricao", { min: 150, max: 320 }, "R$ 150,00 a 320,00")).toBe(true);
+    expect(valueInQuote("remuneracao", { min: 4000, max: 6000 }, "de R$ 4.000,00 a 6.000,00 reais")).toBe(true);
+    expect(valueInQuote("remuneracao", { min: 21000, max: 23000 }, "R$ 21.000,00 e 23.000,00")).toBe(true);
+    expect(valueInQuote("taxaInscricao", { min: 85, max: 85 }, "taxa de 85 reais")).toBe(true);
+  });
   it("end to end: the false positive is nao_confirmado", () => {
     const q = "Lei 70 de 2020 e 100 vagas";
     const r = validate({ taxaInscricao: field({ min: 70, max: 70 }, q) }, `Orgao Federal de Exemplo ${q}`, { orgao: "Orgao Federal de Exemplo" });

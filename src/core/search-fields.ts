@@ -103,11 +103,24 @@ function moneyInQuote(n: number, quote: string): boolean {
     forms.add(grouped);
   }
   const amount = "\\d{1,3}(?:\\.\\d{3})*(?:,\\d{2})?|\\d+(?:,\\d{2})?";
-  const anchoredBefore = `R\\$\\s*(?:(?:${amount})\\s*(?:a|e|ate|até|-|–)\\s*)?`;
+  const end = "(?![\\d]|[.,]\\d)";
+  const start = "(?<![\\d.,])";
   for (const f of forms) {
     const num = f.replace(/\./g, "\\.");
-    const re = new RegExp(`(?:${anchoredBefore}(?<![\\d.,])${num}(?![\\d]|[.,]\\d))|(?<![\\d.,])${num}(?![\\d]|[.,]\\d)\\s*reais?\\b`, "i");
-    if (re.test(quote)) return true;
+    // "R$ 70", "R$70,00", or "70 reais".
+    if (new RegExp(`R\\$\\s*${start}${num}${end}|${start}${num}${end}\\s*reais?\\b`, "i").test(quote)) return true;
+    // Range "R$ <first> a|e|ate|-|– <num>": the second amount needs the first one's money format
+    // (",dd" or not), or "reais" right after, and must not be followed by another word (vagas, dias, anos).
+    const range = new RegExp(`R\\$\\s*(${amount})\\s*(?:a|e|ate|até|-|–)\\s*${start}${num}${end}(\\s*[\\p{L}]+)?`, "giu");
+    for (const m of quote.matchAll(range)) {
+      const first = m[1] ?? "";
+      const word = (m[2] ?? "").trim().toLowerCase();
+      if (word !== "") {
+        if (/^reais?$/.test(word)) return true;
+        continue;
+      }
+      if (/,\d{2}$/.test(first) === /,\d{2}$/.test(f)) return true;
+    }
   }
   return false;
 }
