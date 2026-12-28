@@ -60,10 +60,10 @@ Todo push em `feat/**` e todo pull request roda `.github/workflows/preview-deplo
 Smoke manual contra o preview:
 
 ```
-PREVIEW_URL=<SiteUrl> EXPECT_SAMPLE=true npm run test:preview
+PREVIEW_URL=<SiteUrl> EXPECTED_BUILD=<sha curto> npm run test:preview
 ```
 
-O smoke confere que `index.html` declara `link rel=icon` para `/favicon.svg` e `apple-touch-icon`, pede os dois arquivos explicitamente (status 200 e content-type), registra MÉTODO URL STATUS e exige zero erros de console e de rede. Também grava capturas de tela em `preview-screenshots/` (ignorada pelo git). Com `EXPECT_SAMPLE=true`, confere os dados de amostra; sem ele, as checagens que dependem de dados reais não rodam.
+O smoke confere que `index.html` declara `link rel=icon` para `/favicon.svg` e `apple-touch-icon`, pede os dois arquivos explicitamente (status 200 e content-type), registra MÉTODO URL STATUS e exige zero erros de console e de rede. Também grava capturas de tela em `preview-screenshots/` (ignorada pelo git). `EXPECT_DATA` (`auto` por padrão) define o que o bucket deve servir. Em `auto` o smoke segue o `meta.json`: com `sample=true` exige o banner de amostra e pelo menos 1 edital; com `sample=false` exige ausência do banner, `editais.json` válido pelo schema de `src/core/schema.ts` com pelo menos 1 edital, todo `urlOriginal` na lista de hosts permitidos (`src/core/allowlist.ts`), nenhum título "AMOSTRA:", `meta.sources.headless.status` em ok ou parcial com `reportedAt` de menos de 13 h e `counts.total` igual ao número de editais. `EXPECT_DATA=sample` ou `real` fixa a expectativa e falha se o `meta.json` disser outra coisa.
 
 Dados de amostra: o preview serve `editais.json` e `meta.json` com `sample=true` e o banner "DADOS DE AMOSTRA". O workflow roda `scripts/seed-sample.ts`, que só grava quando nenhum dos dois arquivos existe. À mão:
 

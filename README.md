@@ -19,7 +19,7 @@ npm run synth && npm run check:iac-rules && npm run scan:secrets
 
 Ver a página localmente com dados de amostra: `npm run build -- --with-sample` e sirva `dist/web` com qualquer servidor estático.
 
-Smoke do preview publicado: `PREVIEW_URL=<SiteUrl> EXPECT_SAMPLE=true npm run test:preview`.
+Smoke do preview publicado: `PREVIEW_URL=<SiteUrl> npm run test:preview` (`EXPECT_DATA=auto|sample|real`, padrão `auto`: segue o `meta.json`).
 
 ## Estrutura
 
