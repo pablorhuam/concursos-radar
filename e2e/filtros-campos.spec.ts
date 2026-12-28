@@ -183,7 +183,8 @@ test.describe("cinco campos por edital", () => {
     await expect(c.getByText("Extraído por IA, confira no edital")).toHaveCount(1);
     await expect(c.getByText("Não extraído")).toHaveCount(0);
     await expect(c.getByText("Não confirmado")).toHaveCount(0);
-    await expect(c.getByRole("link", { name: /Ver no edital oficial/ })).toHaveCount(0);
+    await expect(c.getByRole("link", { name: /edital oficial/i })).toHaveCount(1);
+    await expect(c.locator(".btn-link.conferir")).toHaveCount(0);
   });
 
   test("unconfirmed values keep the value, say so, and point to the official edital", async ({ page, serve }) => {
@@ -200,7 +201,9 @@ test.describe("cinco campos por edital", () => {
     // Not reported at all: honest label, no invented value.
     await expect(campo(c, "prova").locator("dd")).toHaveText("Não extraído");
     await expect(campo(c, "isencao").locator("dd")).toHaveText("Não extraído");
-    const link = c.getByRole("link", { name: /Ver no edital oficial/ });
+    await expect(c.getByRole("link", { name: /edital oficial/i })).toHaveCount(1);
+    const link = c.getByRole("link", { name: /Ver edital oficial/ });
+    await expect(link).toHaveClass(/conferir/);
     await expect(link).toHaveAttribute("href", "https://www.gov.br/exemplo/saude-sp");
     await expect(link).toHaveAttribute("rel", "noopener noreferrer");
     await expect(link).toHaveAttribute("target", "_blank");
@@ -223,7 +226,7 @@ test.describe("cinco campos por edital", () => {
     await expect(c.getByText("Não extraído", { exact: true })).toHaveCount(4);
     await expect(campo(c, "inscricoes").locator("dd")).toHaveText(`Até ${br(day(now, 0))}`);
     await expect(c.getByText("Extraído por IA, confira no edital")).toHaveCount(0);
-    await expect(c.getByRole("link", { name: /Ver no edital oficial/ })).toHaveAttribute("rel", "noopener noreferrer");
+    await expect(c.getByRole("link", { name: /Ver edital oficial/ })).toHaveAttribute("rel", "noopener noreferrer");
   });
 
   test("old data without any extraction field renders and filters exactly like before, with 'Não extraído' placeholders", async ({ page, serve, rec }) => {
@@ -239,7 +242,7 @@ test.describe("cinco campos por edital", () => {
     await expect(c.getByText("Não extraído", { exact: true })).toHaveCount(4);
     await expect(campo(c, "inscricoes").locator("dd")).toHaveText(`Até ${br(day(now, 20))}`);
     await expect(c.getByText("Extraído por IA, confira no edital")).toHaveCount(0);
-    await expect(c.getByRole("link", { name: /Ver no edital oficial/ })).toBeVisible();
+    await expect(c.getByRole("link", { name: /Ver edital oficial/ })).toBeVisible();
     // Every filter still opens and filters on legacy data (cidade only from the legacy municipio).
     await page.goto("/?cidade=Niteroi");
     await expect(orgaos(page)).toHaveText(["Prefeitura de Niteroi"]);

@@ -101,7 +101,7 @@ test.describe("iPhone 13 (Chromium com viewport e user agent de iPhone)", () => 
     await page.goto("/");
     const c = page.locator("#lista > li.card").filter({ hasText: "Secretaria de Saude de Sao Paulo" });
     await expect(c.locator("dt")).toHaveCount(5);
-    const link = c.getByRole("link", { name: /Ver no edital oficial/ });
+    const link = c.getByRole("link", { name: /Ver edital oficial/ });
     const box = (await link.boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(44);
     for (const dd of await c.locator("dd").all()) {

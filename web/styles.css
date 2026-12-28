@@ -460,9 +460,9 @@ input[type="search"] {
   color: var(--ink-2);
 }
 
-.campos-link {
-  margin-top: 12px;
-  width: 100%;
+/* The single official link of a card, emphasised when a field needs checking against the edital. */
+.btn-link.conferir {
+  border-color: var(--warn-line);
 }
 
 /* Cards */

@@ -241,8 +241,7 @@ function prazoBlock(e: Edital): HTMLElement {
   );
 }
 
-function camposBlock(e: Edital): HTMLElement {
-  const v = camposDoEdital(e);
+function camposBlock(v: ReturnType<typeof camposDoEdital>): HTMLElement {
   const dl = el("dl", { class: "campos" });
   for (const c of v.campos) {
     const dd = el("dd", { class: `campo-v ${c.estado}` });
@@ -256,16 +255,6 @@ function camposBlock(e: Edital): HTMLElement {
   }
   const box = el("div", { class: "campos-box" }, dl);
   if (v.porIA) box.append(el("p", { class: "ia-nota" }, "Extraído por IA, confira no edital"));
-  if (v.precisaConferir) {
-    box.append(
-      el(
-        "a",
-        { class: "btn btn-quiet campos-link", href: e.urlOriginal, target: "_blank", rel: "noopener noreferrer" },
-        "Ver no edital oficial",
-        el("span", { class: "sr" }, ` de ${e.orgao}, abre em nova aba`),
-      ),
-    );
-  }
   return box;
 }
 
@@ -282,14 +271,15 @@ function card(e: Edital): HTMLElement {
 
   const tags = el("ul", { class: "tags", "aria-label": "Carreiras" }, ...e.carreiras.map((c) => el("li", {}, carreiraNome.get(c) ?? c)));
 
+  const v = camposDoEdital(e);
   const link = el(
     "a",
-    { class: "btn btn-link", href: e.urlOriginal, target: "_blank", rel: "noopener noreferrer" },
+    { class: v.precisaConferir ? "btn btn-link conferir" : "btn btn-link", href: e.urlOriginal, target: "_blank", rel: "noopener noreferrer" },
     "Ver edital oficial",
     el("span", { class: "sr" }, ` de ${e.orgao}, abre em nova aba`),
   );
 
-  return el("li", { class: "card" }, head, el("p", { class: "titulo" }, e.titulo), meta, el("p", { class: "meta" }, facts.join(", ")), prazoBlock(e), camposBlock(e), tags, link);
+  return el("li", { class: "card" }, head, el("p", { class: "titulo" }, e.titulo), meta, el("p", { class: "meta" }, facts.join(", ")), prazoBlock(e), camposBlock(v), tags, link);
 }
 
 function render(): void {

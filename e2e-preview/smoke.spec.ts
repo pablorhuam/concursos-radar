@@ -107,6 +107,32 @@ test("preview: filters combined with the URL and the five edital fields (with th
   expect(rec.problems, rec.problems.join("\n")).toEqual([]);
 });
 
+// Owner-reported bug: the official-edital link showed twice in every card but the first.
+test("preview: exactly one official-edital link per card, with and without filters", async ({ page }) => {
+  expect(base).toMatch(/^https:\/\/[a-z0-9.-]+\.cloudfront\.net\/?$/);
+  for (const path of ["/", "/?nivel=superior&uf=DF"]) {
+    await page.goto(path);
+    const cards = page.locator("#lista > li.card");
+    await expect(cards.first()).toBeVisible();
+    const seen = await cards.evaluateAll((nodes) =>
+      nodes.map((n) => ({
+        orgao: n.querySelector("h3.orgao")?.textContent ?? "?",
+        n: [...n.querySelectorAll("a")].filter((a) => /edital oficial/i.test(a.textContent ?? "")).length,
+      })),
+    );
+    expect(seen.length, `${path}: cards rendered`).toBeGreaterThan(0);
+    expect(seen.filter((c) => c.n !== 1).map((c) => `${c.orgao}: ${c.n}`), `${path}: links de edital oficial por card (${seen.map((c) => `${c.orgao}=${c.n}`).join(" | ")})`).toEqual([]);
+    for (let i = 0; i < seen.length; i++) {
+      const link = cards.nth(i).getByRole("link", { name: /edital oficial/i });
+      await expect(link, `${path}: card ${i + 1} link`).toHaveCount(1);
+      await expect(link).toHaveAttribute("target", "_blank");
+      await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+      await expect(link).toHaveAccessibleName(/abre em nova aba/);
+    }
+    await page.waitForLoadState("networkidle");
+  }
+});
+
 test("preview: subscription flow in sandbox through the real /api/* (nothing is delivered)", async ({ page, request }, info) => {
   expect(base).toMatch(/^https:\/\/[a-z0-9.-]+\.cloudfront\.net\/?$/);
   // Guard: never run the flow against anything that could send for real.
