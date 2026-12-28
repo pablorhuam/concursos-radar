@@ -10,6 +10,10 @@ export interface CampoView {
   estado: CampoEstado;
   /** One line per value. Empty when the field is absent: the UI then says "Não extraído" or "Extração em andamento". */
   linhas: string[];
+  /** "busca" when the value (or part of a range) was found by the web search. Absent for the edital and for old data. */
+  origem?: "busca";
+  /** Page the busca value was read from: full URL for the link, host only for the text. */
+  fonte?: { url: string; dominio: string };
 }
 
 export interface CamposView {
@@ -68,18 +72,35 @@ interface Picked<T> {
   valor: T;
   estado: "confirmado" | "nao_confirmado";
   ia: boolean;
+  busca?: string;
 }
 
-type Campo<T> = { valor: T; status: "confirmado" | "nao_confirmado" } | undefined;
+type Campo<T> = { valor: T; status: "confirmado" | "nao_confirmado"; origem?: "edital" | "busca"; fonteUrl?: string } | undefined;
+
+/** Origin of a shown value. A busca value without a usable https source still says "busca", just without the link. */
+function origemDe(p: { busca?: string } | undefined): Pick<CampoView, "origem" | "fonte"> {
+  if (!p || p.busca === undefined) return {};
+  try {
+    const u = new URL(p.busca);
+    if (u.protocol === "https:") return { origem: "busca", fonte: { url: u.href, dominio: u.hostname } };
+  } catch {
+    // falls through: origin is shown without a link
+  }
+  return { origem: "busca" };
+}
+
+function viaBusca(x: Campo<unknown>): string | undefined {
+  return x?.origem === "busca" ? (x.fonteUrl ?? "") : undefined;
+}
 
 /**
  * Which value to show. A confirmed extraction wins. Otherwise the legacy value (reported by the deterministic
  * source) is shown as confirmed. Only when neither exists is an unconfirmed extraction shown, and then labelled so.
  */
 function pick<T>(ex: Campo<T>, legacy: T | undefined): Picked<T> | undefined {
-  if (ex?.status === "confirmado") return { valor: ex.valor, estado: "confirmado", ia: true };
+  if (ex?.status === "confirmado") return { valor: ex.valor, estado: "confirmado", ia: true, busca: viaBusca(ex) };
   if (legacy !== undefined) return { valor: legacy, estado: "confirmado", ia: false };
-  if (ex) return { valor: ex.valor, estado: "nao_confirmado", ia: true };
+  if (ex) return { valor: ex.valor, estado: "nao_confirmado", ia: true, busca: viaBusca(ex) };
   return undefined;
 }
 
@@ -93,7 +114,8 @@ function pair(
   const parts = [de, ate].filter((p): p is Picked<string> => p !== undefined);
   if (!text || parts.length === 0) return { view: { id, rotulo, estado: "ausente", linhas: [] }, ia: false };
   const estado = parts.some((p) => p.estado === "nao_confirmado") ? "nao_confirmado" : "confirmado";
-  return { view: { id, rotulo, estado, linhas: [text] }, ia: parts.some((p) => p.ia) };
+  const origem = origemDe(parts.find((p) => p.busca !== undefined));
+  return { view: { id, rotulo, estado, linhas: [text], ...origem }, ia: parts.some((p) => p.ia) };
 }
 
 function legacyRemuneracao(e: Edital): { min: number; max: number } | undefined {
@@ -125,7 +147,7 @@ export function camposDoEdital(e: Edital): CamposView {
         })()
     : null;
   if (prova && provaTexto) {
-    out.push({ id: "prova", rotulo: "Prova", estado: prova.status, linhas: [provaTexto] });
+    out.push({ id: "prova", rotulo: "Prova", estado: prova.status, linhas: [provaTexto], ...origemDe({ busca: viaBusca(prova) }) });
     ia = true;
   } else out.push({ id: "prova", rotulo: "Prova", estado: "ausente", linhas: [] });
 
@@ -141,7 +163,7 @@ export function camposDoEdital(e: Edital): CamposView {
       : [formatMoneyRange(taxa.valor.min, taxa.valor.max)].filter((s): s is string => s !== null);
   }
   if (taxa && taxaLinhas.length) {
-    out.push({ id: "taxa", rotulo: "Taxa de inscrição", estado: taxa.status, linhas: taxaLinhas });
+    out.push({ id: "taxa", rotulo: "Taxa de inscrição", estado: taxa.status, linhas: taxaLinhas, ...origemDe({ busca: viaBusca(taxa) }) });
     ia = true;
   } else out.push({ id: "taxa", rotulo: "Taxa de inscrição", estado: "ausente", linhas: [] });
 
@@ -152,7 +174,7 @@ export function camposDoEdital(e: Edital): CamposView {
   const rem = pick(x.remuneracao, legacyRemuneracao(e));
   const remTexto = rem ? formatMoneyRange(rem.valor.min, rem.valor.max) : null;
   if (rem && remTexto) {
-    out.push({ id: "remuneracao", rotulo: "Remuneração", estado: rem.estado, linhas: [remTexto] });
+    out.push({ id: "remuneracao", rotulo: "Remuneração", estado: rem.estado, linhas: [remTexto], ...origemDe(rem) });
     ia ||= rem.ia;
   } else out.push({ id: "remuneracao", rotulo: "Remuneração", estado: "ausente", linhas: [] });
 
@@ -160,6 +182,6 @@ export function camposDoEdital(e: Edital): CamposView {
     campos: out,
     porIA: ia,
     pendente: e.extracaoStatus === "pendente",
-    precisaConferir: out.some((c) => c.estado !== "confirmado"),
+    precisaConferir: out.some((c) => c.estado !== "confirmado" || c.origem === "busca"),
   };
 }
