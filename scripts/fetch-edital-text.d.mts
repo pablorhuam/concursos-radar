@@ -4,6 +4,8 @@ export const MAX_ATTEMPTS: number;
 export const MAX_BYTES: number;
 export const MAX_CHARS: number;
 export function isAllowedUrl(raw: string, allowed?: { suffixes: string[]; hosts: string[] }): boolean;
+export function isPublicHttpsUrl(raw: string): boolean;
+export function isPrivateAddress(addr: string): boolean;
 export function documentKey(url: string): string;
 export function needsExtraction(e: { extracaoStatus?: string; extracaoTentativas?: number }): boolean;
 export function selectCandidates(
@@ -16,7 +18,13 @@ export function htmlToText(html: string): string;
 export function pdfToText(buf: Buffer): { text?: string; error?: string };
 export function fetchDocument(
   url: string,
-  opts?: { fetchImpl?: typeof fetch; robotsCache?: Map<string, unknown>; allowed?: { suffixes: string[]; hosts: string[] } },
+  opts?: {
+    fetchImpl?: typeof fetch;
+    robotsCache?: Map<string, unknown>;
+    allowed?: { suffixes: string[]; hosts: string[] };
+    publicHttps?: boolean;
+    resolveImpl?: (host: string) => Promise<{ address: string; family?: number }[]>;
+  },
 ): Promise<{ text?: string; reason?: string }>;
 export function run(opts: {
   candidatesFile: string;

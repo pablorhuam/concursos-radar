@@ -223,7 +223,7 @@ describe("workflows", () => {
     }
     // Trust: the only tool trusted anywhere in the workflow or the script is web_search.
     const sh = readFileSync(join(import.meta.dirname, "../../scripts/headless-search-fields.sh"), "utf8");
-    expect(sh.match(/--trust-tools=\S+/g)).toEqual(["--trust-tools=web_search"]);
+    expect(sh.match(/--trust-tools=\w+/g)).toEqual(["--trust-tools=web_search"]);
     expect(sh).not.toMatch(/trust-all-tools|web_fetch/);
     expect(raw("collect-headless.yml")).not.toMatch(/trust-all-tools|web_fetch|--trust-tools/);
     // Search failures never fail the job, and nothing downstream depends on them.

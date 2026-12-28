@@ -273,7 +273,7 @@ describe("review fix: what CloudFront can read from the bucket", () => {
     for (const ok of ["index.html", "app.js", "styles.css", "favicon.svg", "apple-touch-icon.png", "img/a.png", "editais.json", "meta.json", "app.0123456789.js", "styles.abcdef0123.css"]) {
       expect(cloudFrontCanGet(stage, webDir, ok), ok).toBe(true);
     }
-    for (const no of ["inbox/editais-20250101T000000Z.json", "inbox/classify-1.json", "versions/2025-06-15T15-00-00-000Z/editais.json", "versions/x/meta.json", "other/secret.json", "editais.json.bak", "img/b.png", "app.0123456789.js.map", "app.js/x"]) {
+    for (const no of ["inbox/editais-20250101T000000Z.json", "inbox/classify-1.json", "inbox/searches/0123456789abcdef0123456789abcdef.json", "inbox/search-text/0123456789abcdef0123456789abcdef.txt", "versions/2025-06-15T15-00-00-000Z/editais.json", "versions/x/meta.json", "other/secret.json", "editais.json.bak", "img/b.png", "app.0123456789.js.map", "app.js/x"]) {
       expect(cloudFrontCanGet(stage, webDir, no), no).toBe(false);
     }
   });

@@ -18,6 +18,8 @@
 // MAX_PER_RUN documents per run, 3 attempts per edital (tracked on the published item).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,6 +50,48 @@ export function isAllowedUrl(raw, allowed = JSON.parse(readFileSync(allowedPath,
   if (host === "" || host.includes(":") || host.startsWith("[") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return false;
   const matches = (d) => host === d || host.endsWith(`.${d}`);
   return allowed.suffixes.some(matches) || allowed.hosts.some(matches);
+}
+
+/**
+ * Public https URL for the web search sources (any site, not only the edital allowlist): https, no credentials,
+ * no port, a real domain name (no IP literal, no localhost, no internal or local names).
+ */
+export function isPublicHttpsUrl(raw) {
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.port !== "") return false;
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (host === "" || host.includes(":") || host.startsWith("[") || isIP(host) !== 0 || /^[\d.]+$/.test(host)) return false;
+  if (!host.includes(".") || host === "localhost" || /\.(localhost|local|internal|intranet|lan|home|corp|test|invalid)$/.test(host)) return false;
+  return true;
+}
+
+/** True for loopback, private, link-local, CGNAT, multicast and unspecified addresses (v4 and v6). */
+export function isPrivateAddress(addr) {
+  const a = String(addr).toLowerCase();
+  if (isIP(a) === 4) {
+    const [x, y] = a.split(".").map(Number);
+    return x === 0 || x === 10 || x === 127 || (x === 100 && y >= 64 && y <= 127) || (x === 169 && y === 254) || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168) || (x === 192 && y === 0) || (x === 198 && (y === 18 || y === 19)) || x >= 224;
+  }
+  if (isIP(a) === 6) {
+    if (a === "::" || a === "::1" || a.startsWith("fe8") || a.startsWith("fe9") || a.startsWith("fea") || a.startsWith("feb") || /^f[cd]/.test(a) || a.startsWith("ff")) return true;
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(a);
+    return mapped ? isPrivateAddress(mapped[1]) : false;
+  }
+  return true;
+}
+
+async function resolvesPublic(host, resolveImpl) {
+  try {
+    const list = await resolveImpl(host);
+    return list.length > 0 && list.every((r) => !isPrivateAddress(r.address));
+  } catch {
+    return false;
+  }
 }
 
 export function documentKey(url) {
@@ -208,11 +252,14 @@ export function pdfToText(buf) {
 }
 
 /** Download one document. Returns {text} or {reason}. Never throws. */
-export async function fetchDocument(url, { fetchImpl = fetch, robotsCache = new Map(), allowed } = {}) {
+export async function fetchDocument(url, { fetchImpl = fetch, robotsCache = new Map(), allowed, publicHttps = false, resolveImpl = (h) => lookup(h, { all: true }) } = {}) {
   let current = url;
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      if (!isAllowedUrl(current, allowed)) return { reason: hop === 0 ? "host" : "redirect_host" };
+      // publicHttps (web search sources): any public https site instead of the edital allowlist, checked at every hop,
+      // including that the name does not resolve to a private address.
+      const hostOk = publicHttps ? isPublicHttpsUrl(current) && (await resolvesPublic(new URL(current).hostname, resolveImpl)) : isAllowedUrl(current, allowed);
+      if (!hostOk) return { reason: hop === 0 ? "host" : "redirect_host" };
       const robots = await robotsOk(current, robotsCache, fetchImpl);
       if (!robots.ok) return { reason: robots.reason };
       const res = await timedFetch(current, fetchImpl);

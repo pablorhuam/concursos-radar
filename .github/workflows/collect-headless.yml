@@ -13,9 +13,13 @@ name: Collect with Kiro headless
 # Extraction follows the same rule: the edital download is a deterministic script (no model, no secrets), the
 # extraction model gets NO tools and only the Kiro key plus model names, and a failure of either only produces a
 # warning: the ingest still publishes what was collected.
+# The web search fallback for fields the edital did not give follows it: a deterministic script picks at most 5 editais,
+# the search model (the only trusted tool is web_search, no page fetch tool) gets only the Kiro key and a model name, and the
+# pages it cites are downloaded again by a deterministic script (no model, no secrets). All of it runs before the AWS
+# credentials exist, and any failure of it only produces a warning.
 #
 # Repository variables used (names only): AWS_COLLECT_ROLE_ARN, COLLECT_BUCKET, COLLECT_FUNCTION, SITE_URL (public site base URL, used to read the
-# published editais.json so only unprocessed editais are extracted), KIRO_EXTRACT_MODEL, KIRO_EXTRACT_FALLBACK_MODEL.
+# published editais.json so only unprocessed editais are extracted), KIRO_EXTRACT_MODEL, KIRO_EXTRACT_FALLBACK_MODEL, KIRO_SEARCH_MODEL (default: the extraction model).
 on:
   schedule:
     - cron: "17 */6 * * *"
@@ -135,7 +139,7 @@ jobs:
             echo "::warning title=edital download failed::scripts/fetch-edital-text.mjs exited with $rc. Publication continues without extraction."
           fi
 
-      # The extraction model has no tools (--trust-tools= is empty): it reads the text through stdin only.
+      # The extraction model has no tools (its trust list is empty): it reads the text through stdin only.
       - name: Run headless extraction (no tools, no AWS credentials, minimal environment)
         id: extract
         if: steps.gate.outputs.enabled == 'true'
@@ -155,6 +159,60 @@ jobs:
           if [ -f out/extract-credits.log ]; then echo "Credits lines: $(wc -l < out/extract-credits.log)"; cat out/extract-credits.log; fi
           if [ "$rc" -ne 0 ]; then
             echo "::warning title=extraction failed::scripts/headless-extract.sh exited with $rc. Publication continues without new extractions."
+          fi
+
+      # Deterministic, no model, no secrets: picks at most 5 editais whose key fields are still missing.
+      - name: Select search targets (no model, no secrets, no AWS credentials)
+        id: select
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          set +e
+          env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 \
+            node scripts/select-search-targets.mjs out out/published-editais.json out/editais.json
+          rc=$?
+          set -e
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning title=search targets failed::scripts/select-search-targets.mjs exited with $rc. Publication continues without the search fallback."
+          fi
+
+      # The search model may only use web_search. It reads the web (untrusted pages) with no AWS credentials, no
+      # GitHub token and no inputs in its environment, and its answer is validated at ingest, never trusted.
+      - name: Run headless search for missing fields (web_search only, no AWS credentials, minimal environment)
+        id: search
+        if: steps.gate.outputs.enabled == 'true' && steps.select.outputs.rc == '0'
+        timeout-minutes: 30
+        env:
+          KIRO_API_KEY: ${{ secrets.KIRO_API_KEY }}
+          KIRO_SEARCH_MODEL: ${{ vars.KIRO_SEARCH_MODEL || vars.KIRO_EXTRACT_MODEL }}
+        run: |
+          mkdir -p out/searches
+          set +e
+          env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 KIRO_API_KEY="$KIRO_API_KEY" \
+            KIRO_SEARCH_MODEL="$KIRO_SEARCH_MODEL" KIRO_TIMEOUT_SECS=240 \
+            bash scripts/headless-search-fields.sh out/search-targets.json out
+          rc=$?
+          set -e
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          if [ -f out/search-credits.log ]; then echo "Credits lines: $(wc -l < out/search-credits.log)"; cat out/search-credits.log; fi
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning title=search failed::scripts/headless-search-fields.sh exited with $rc. Publication continues without new search results."
+          fi
+
+      # The quote of every field is checked at ingest against the text this script downloads, never against model text.
+      - name: Download search sources as text (no model, no secrets, no AWS credentials)
+        id: sources
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          mkdir -p out/searches out/search-text
+          set +e
+          env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 \
+            node scripts/fetch-search-sources.mjs out
+          rc=$?
+          set -e
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning title=search sources failed::scripts/fetch-search-sources.mjs exited with $rc. Search values without a downloaded page stay not confirmed."
           fi
 
       - name: Configure AWS credentials (OIDC), after the model has finished
@@ -181,6 +239,15 @@ jobs:
           mkdir -p out/extractions out/edital-text
           aws s3 cp out/extractions "s3://$INPUT_BUCKET/inbox/extractions/" --recursive --exclude "*" --include "*.json" --content-type application/json --only-show-errors
           aws s3 cp out/edital-text "s3://$INPUT_BUCKET/inbox/edital-text/" --recursive --exclude "*" --include "*.txt" --content-type "text/plain; charset=utf-8" --only-show-errors
+
+      - name: Upload searches to the inbox
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          INPUT_BUCKET: ${{ steps.gate.outputs.bucket }}
+        run: |
+          mkdir -p out/searches out/search-text
+          aws s3 cp out/searches "s3://$INPUT_BUCKET/inbox/searches/" --recursive --exclude "*" --include "*.json" --content-type application/json --only-show-errors
+          aws s3 cp out/search-text "s3://$INPUT_BUCKET/inbox/search-text/" --recursive --exclude "*" --include "*.txt" --content-type "text/plain; charset=utf-8" --only-show-errors
 
       # aws lambda invoke exits 0 on a function error and on a lock conflict, so the result is checked explicitly.
       - name: Invoke pipeline ingest and fail on Lambda error or lock
