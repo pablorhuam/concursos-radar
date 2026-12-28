@@ -3,6 +3,9 @@ import { formatAtualizadoEm, isStale } from "../src/core/format.js";
 import { normalizeText } from "../src/core/normalize.js";
 import type { Edital, Meta } from "../src/core/types.js";
 import { camposDoEdital } from "./campos.js";
+import { createApi, hashWithoutToken, parseRoute } from "./assinatura.js";
+import { createSubscriptionViews } from "./assinatura-view.js";
+import { byId, el } from "./dom.js";
 import { NIVEL_OPTIONS, activeCount, facetOptions, facetView, textFilter } from "./filters.js";
 import {
   LoadError,
@@ -17,25 +20,6 @@ import {
   EMPTY_FILTERS,
   type Filters,
 } from "./data.js";
-
-type Child = Node | string;
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  attrs: Record<string, string> = {},
-  ...children: Child[]
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-  node.append(...children);
-  return node;
-}
-
-function byId<T extends HTMLElement>(id: string): T {
-  const node = document.getElementById(id);
-  if (!node) throw new Error(`missing #${id}`);
-  return node as T;
-}
 
 const carreiraNome = new Map(carreirasFile.carreiras.map((c) => [c.id, c.nome]));
 const ESFERA_NOME: Record<string, string> = { federal: "Federal", estadual: "Estadual", municipal: "Municipal" };
@@ -417,5 +401,32 @@ document.addEventListener("keydown", (ev) => {
     els.toggle.focus();
   }
 });
+
+// ---------- subscription screens (hash routes, same page) ----------
+
+const subRoot = byId("assinatura");
+const views = createSubscriptionViews(subRoot, {
+  api: createApi((input, init) => fetch(input, init)),
+  getFilters: () => state.filters,
+  carreiras: carreirasFile.carreiras,
+});
+
+/** Shows the list or a subscription screen. A token in the hash is read once, then removed from the address bar. */
+function route(fromHashChange: boolean): void {
+  const r = parseRoute(location.hash);
+  const inSub = r.name !== "lista";
+  document.body.classList.toggle("view-sub", inSub);
+  subRoot.hidden = !inSub;
+  if (!inSub) {
+    views.hide();
+    if (fromHashChange) els.heading.focus();
+    return;
+  }
+  const clean = hashWithoutToken(r);
+  if (location.hash !== clean) history.replaceState(null, "", `${location.pathname}${location.search}${clean}`);
+  views.show(r);
+}
+window.addEventListener("hashchange", () => route(true));
+route(false);
 
 void start();

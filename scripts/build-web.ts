@@ -24,7 +24,7 @@ await build({
   logLevel: "warning",
 });
 
-for (const f of ["index.html", "styles.css", "favicon.svg", "apple-touch-icon.png"]) {
+for (const f of ["index.html", "privacidade.html", "styles.css", "favicon.svg", "apple-touch-icon.png"]) {
   cpSync(resolve(root, "web", f), resolve(out, f));
 }
 

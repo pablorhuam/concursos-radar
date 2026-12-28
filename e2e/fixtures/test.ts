@@ -64,7 +64,30 @@ export interface Served {
   metaHandler?: (route: Route) => Promise<void> | void;
 }
 
-export const test = base.extend<{ rec: Recorder; serve: (s?: Served) => Promise<{ now: Date }> }>({
+export type WorldMode = "sandbox" | "live" | "closed";
+
+export interface World {
+  /** Runs the real digest over the fixture editais for this world and returns its summary. */
+  digest: () => Promise<{ sent: number; empty: number; failed: number }>;
+}
+
+export const test = base.extend<{ rec: Recorder; serve: (s?: Served) => Promise<{ now: Date }>; world: (mode?: WorldMode) => Promise<World> }>({
+  /**
+   * Isolated API world of the E2E server for this test (own store, clock and rate limits). The header travels with every
+   * request of the page, so /api/* is answered by the real handler in the chosen mode.
+   */
+  world: async ({ page, baseURL }, use) => {
+    await use(async (mode = "sandbox") => {
+      const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.${mode}`;
+      await page.setExtraHTTPHeaders({ "x-e2e-world": id });
+      return {
+        digest: async () => {
+          const res = await page.request.post(`${baseURL ?? ""}/__e2e/digest`, { headers: { "x-e2e-world": id } });
+          return (await res.json()) as { sent: number; empty: number; failed: number };
+        },
+      };
+    });
+  },
   rec: async ({ page, baseURL }, use, testInfo) => {
     const rec = new Recorder(page, new URL(baseURL ?? "http://127.0.0.1").origin);
     await use(rec);

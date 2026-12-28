@@ -70,3 +70,82 @@ test("preview screenshot", async ({ page }, info) => {
   await page.waitForTimeout(300);
   await page.screenshot({ path: `preview-screenshots/${info.project.name}.png`, fullPage: false });
 });
+
+// ---------- filters, edital fields and the subscription flow against the public URL ----------
+// Written in FEAT-005, first run in FEAT-007. The preview is SANDBOX with the FakeSender: nothing is delivered.
+// Contacts are reserved/fake (example.invalid, +1555555xxxx). The flow refuses to run unless /api/status says sandbox:true.
+
+const rnd = () => Math.random().toString(36).slice(2, 8);
+
+test("preview: filters combined with the URL and the five edital fields (with the honest 'Não extraído')", async ({ page }) => {
+  expect(base).toMatch(/^https:\/\/[a-z0-9.-]+\.cloudfront\.net\/?$/);
+  const rec = new Recorder(page, new URL(base).origin);
+  await page.goto("/");
+  await expect(page.locator("#lista > li.card").first()).toBeVisible();
+  const all = await page.locator("#lista > li.card").count();
+  await page.goto("/?nivel=superior&uf=DF");
+  await expect(page.locator("#count")).toContainText(/concurso/);
+  const some = await page.locator("#lista > li.card").count();
+  expect(some, "filters narrow or keep the list").toBeLessThanOrEqual(all);
+  expect(new URL(page.url()).search).toBe("?nivel=superior&uf=DF");
+  await page.goto("/");
+  const first = page.locator("#lista > li.card").first();
+  for (const rotulo of ["Inscrições", "Prova", "Taxa", "Isenção", "Remuneração"]) {
+    await expect(first.locator("dt", { hasText: rotulo }).first(), `field ${rotulo}`).toBeVisible();
+  }
+  const text = await page.locator("#lista").innerText();
+  expect(text, "a field is either a value or an honest state").toMatch(/Não extraído|Extração em andamento|R\$|\d{2}\/\d{2}/);
+  await page.waitForLoadState("networkidle");
+  console.log(rec.lines.join("\n"));
+  expect(rec.problems, rec.problems.join("\n")).toEqual([]);
+});
+
+test("preview: subscription flow in sandbox through the real /api/* (nothing is delivered)", async ({ page, request }, info) => {
+  expect(base).toMatch(/^https:\/\/[a-z0-9.-]+\.cloudfront\.net\/?$/);
+  // Guard: never run the flow against anything that could send for real.
+  const st = await request.get("/api/status");
+  expect(st.status(), "GET /api/status").toBe(200);
+  const status = (await st.json()) as { sandbox?: boolean; sendingEnabled?: boolean };
+  expect(status.sandbox, "REFUSING to subscribe: /api/status is not sandbox, a real message could be sent").toBe(true);
+
+  const rec = new Recorder(page, new URL(base).origin);
+  await page.goto("/?uf=DF");
+  await page.locator("a[href='#/assinar']:visible").first().click();
+  const h2 = page.locator("#assinatura h2");
+  await expect(h2).toHaveText("Receber concursos por e-mail ou WhatsApp");
+  await expect(page.locator("#sandbox-aviso")).toHaveText("Modo de teste: nenhuma mensagem real é enviada");
+  await page.locator('input[name="contato"]').fill(`teste+${rnd()}@example.invalid`);
+  await page.getByLabel("Concordo").check();
+  await page.getByRole("button", { name: "Receber concursos", exact: true }).click();
+  await expect(h2).toHaveText("Falta confirmar: enviamos um link");
+  await expect(page.locator("#outbox .msg")).toHaveCount(1);
+  await page.getByRole("link", { name: "Abrir link de confirmação" }).click();
+  await expect(h2).toHaveText("Assinatura confirmada");
+  expect(page.url(), "token must leave the address bar").toMatch(/#\/assinatura\/confirmar$/);
+  await page.getByRole("link", { name: "Gerenciar assinatura" }).click();
+  await expect(page.locator(".manage-dl")).toContainText("Estado: DF");
+  await page.locator("#cancelar-assinatura").click();
+  await page.locator("#cancelar-sim").click();
+  await expect(h2).toHaveText("Assinatura cancelada");
+
+  // WhatsApp with a fake +1555555xxxx number.
+  await page.goto("/#/assinar");
+  await page.reload();
+  await page.locator("#assinatura label", { hasText: /^WhatsApp$/ }).click();
+  await page.locator('input[name="contato"]').fill("+15555550123");
+  await page.getByLabel("Concordo").check();
+  await page.getByRole("button", { name: "Receber concursos", exact: true }).click();
+  await expect(h2).toHaveText("Falta confirmar: enviamos um link");
+
+  await page.waitForLoadState("networkidle");
+  await info.attach("network-console.log", { body: rec.lines.join("\n"), contentType: "text/plain" });
+  console.log(rec.lines.join("\n"));
+  expect(rec.problems, rec.problems.join("\n")).toEqual([]);
+  for (const re of [/^GET \S+\/api\/status 200$/, /^POST \S+\/api\/subscribe 202$/, /^POST \S+\/api\/confirm 200$/, /^GET \S+\/api\/manage\?token=\S+ 200$/, /^POST \S+\/api\/unsubscribe 200$/]) {
+    expect(rec.has(re), `request ${re}`).toBe(true);
+  }
+  for (const icon of ["/favicon.svg", "/apple-touch-icon.png", "/privacidade.html"]) {
+    const r = await request.get(icon);
+    expect(r.status(), `GET ${icon}`).toBe(200);
+  }
+});
