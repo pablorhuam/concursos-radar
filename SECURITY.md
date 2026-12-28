@@ -64,6 +64,9 @@ O repositório não contém id de conta, ARN com conta ou token. `npm run scan:s
 | Privilégio excessivo | A API e o resumo só leem e escrevem a tabela de assinantes; a role do pipeline não alcança essa tabela; sem `Resource *` nem ação com curinga (testes em `test/infra/subscriptions-infra.test.ts`); `ses:SendEmail` só com o envio ligado e só na identidade do remetente |
 | Rotas de teste em produção | `SUBSCRIPTION_MODE=sandbox` é recusado pelo CDK em produção; `/api/sandbox/outbox` responde 404 fora do modo de teste; tokens só aparecem na resposta em modo de teste |
 | Envio real sem aprovação | `SENDING_ENABLED` é `false` por padrão e a fábrica de remetentes devolve o `FakeSender` salvo o valor literal `true` com configuração completa (teste vermelho e verde); com o envio desligado fora do teste o cadastro responde 503 e não guarda nada |
+| Resultado de busca na web hostil ou errado | O resultado é dado não confiável: o modelo só tem `web_search` (sem `web_fetch`, sem `--trust-all-tools`), roda sem credenciais AWS e com `env -i`; a saída passa por zod por campo, plausibilidade e conferência do trecho na página baixada; só os campos buscados são lidos, e `id`, `urlOriginal` e `status` nunca mudam; valor sem fonte https é descartado; fonte fora da allowlist nunca é `confirmado` |
+| SSRF no download da fonte da busca | Script determinístico sem modelo e sem segredos: apenas https público, sem IP literal, porta, credenciais, `localhost` ou nome interno; nome que resolve para endereço privado é recusado; cada redirecionamento é revalidado; `robots.txt` respeitado; mesmos limites de tamanho e tempo do edital |
+| Link de fonte vindo da busca na interface | Só https; abre em nova aba com `rel="noopener noreferrer"`; o texto mostra apenas o host |
 
 ## Regras para agentes
 

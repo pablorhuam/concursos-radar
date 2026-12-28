@@ -131,3 +131,9 @@ O SES é cobrado na conta AWS e entra no AWS Budgets. A tarifa do WhatsApp é co
 ## Como validar depois do primeiro mês
 
 Comparar o Cost Explorer por tag `Project=concursos-radar` com a tabela acima e registrar a diferença aqui. Para a mensageria, comparar a fatura do SES e o relatório de mensagens da Meta com a tabela de cenários.
+
+## Busca na web para campos faltantes
+
+Estimativa, não medição. Nenhuma chamada de busca real foi executada: o valor só será medido na primeira coleta real depois do merge na `main`.
+
+Referências medidas com `claude-opus-5.5`: coleta 0,99 crédito por execução e extração 1,20 crédito por edital. Premissa: uma chamada de busca (vários turnos com `web_search`, sem baixar páginas pelo modelo) custa de 1,0 a 1,5 crédito, parecida com a coleta, que também usa a busca. Teto por desenho: 5 buscas por execução, 4 execuções por dia, 30 dias, ou 600 chamadas por mês, cerca de 600 a 900 créditos no pior caso. Caso típico: só editais já tentados na extração e com campo-chave ausente entram, então bem menos que o teto. O total não entra na conta AWS e deve ser comparado com a linha `Credits` do primeiro run (`docs/RUNBOOK.md`, seção 15).

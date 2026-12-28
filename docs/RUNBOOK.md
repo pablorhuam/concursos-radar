@@ -215,3 +215,11 @@ Reprocessar extrações que falharam:
 
 - Créditos: o `scripts/headless-extract.sh` copia a linha `Credits: N` que o Kiro 3.14.0 ou mais novo imprime no stderr para `out/extract-credits.log`, com a chave do edital e o modelo, e o workflow a mostra no log do passo de extração (`Credits lines: N`). Some os valores e divida pelo número de chamadas: esse é o P1 de `docs/COST.md`. Registre a diferença ali.
 - Reverter o preview: o preview é uma stack só. Para voltar à versão anterior, dê um novo push com o commit anterior na branch `feat/**` (o workflow reimplanta) ou rode `npx cdk deploy concursos-radar-preview` no commit anterior. Para remover o preview inteiro: `npx cdk destroy concursos-radar-preview`; a tabela de assinantes do preview é destruída junto (política DESTROY), a de produção é RETAIN.
+
+## 15. Busca na web para campos faltantes
+
+- Ler os créditos: o `scripts/headless-search-fields.sh` copia a linha `Credits: N` do Kiro para `out/search-credits.log` (chave do edital e modelo), e o workflow mostra `Credits lines: N` no passo "Run headless search for missing fields". Some os valores e divida pelo número de chamadas para obter o custo por busca de `docs/COST.md`.
+- Inspecionar o que foi buscado: no bucket de entrada, `inbox/searches/<chave>.json` (saída do modelo) e `inbox/search-text/<chave>.txt` (texto da fonte baixada por script). A ingestão limpa esses arquivos depois de aplicar. No `editais.json` publicado, procure `origem` "busca", `fonteUrl` e `buscaTentativas` no edital.
+- Desligar a busca: remova ou comente os três passos de busca em `.github/workflows/collect-headless.yml` ("Select search targets", "Run headless search for missing fields" e "Download search sources as text") e o passo "Upload searches to the inbox". A publicação continua sem eles. A variável `KIRO_SEARCH_MAX` não existe nesta versão: o limite de 5 por execução está em `scripts/select-search-targets.mjs` (`MAX_SEARCH_PER_RUN`). Para trocar o modelo, defina a variável `KIRO_SEARCH_MODEL` (se vazia, vale `KIRO_EXTRACT_MODEL`).
+- Reabrir um edital que gastou as 3 tentativas de busca exige zerar `buscaTentativas` no `editais.json` publicado, como na extração (seção 13).
+- A busca real só roda na `main`: a role de coleta só confia nela e precisa de `KIRO_API_KEY`.
