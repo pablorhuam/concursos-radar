@@ -3,6 +3,7 @@ import { z } from "zod";
 import { HEADLESS_FONTE, ingestHeadlessOutput, parseClassifyOutput } from "../collectors/headless.js";
 import type { Collector } from "../collectors/types.js";
 import { applyExtraction, documentKey, markFailedAttempt, validateExtraction } from "../core/extraction.js";
+import { applySearch, MAX_SEARCH_ATTEMPTS, sourceUrlsOf, validateSearch } from "../core/search-fields.js";
 import { normalizeText } from "../core/normalize.js";
 import { mergeEditais, primaryKey, secondaryKey } from "../core/dedupe.js";
 import { isRecent } from "../core/recency.js";
@@ -21,6 +22,13 @@ export const VERSIONS_PREFIX = "versions/";
 export const EXTRACTIONS_PREFIX = "inbox/extractions/";
 /** Text the extraction read, kept so the ingest can check each quote against it: inbox/edital-text/<key>.txt. */
 export const EDITAL_TEXT_PREFIX = "inbox/edital-text/";
+/** One file per edital written by the headless search job: inbox/searches/<key>.json (same key as the extractions). */
+export const SEARCHES_PREFIX = "inbox/searches/";
+/** Text of the source pages the search named, so each quote can be checked: inbox/search-text/<documentKey(fonteUrl)>.txt. */
+export const SEARCH_TEXT_PREFIX = "inbox/search-text/";
+export const MAX_SEARCH_FILES = 20;
+export const MAX_SEARCH_BYTES = 256 * 1024;
+export const MAX_SEARCH_TEXT_BYTES = 400 * 1024;
 export const MAX_EXTRACTION_FILES = 50;
 export const MAX_EXTRACTION_BYTES = 256 * 1024;
 export const MAX_EDITAL_TEXT_BYTES = 400 * 1024;
@@ -290,6 +298,74 @@ async function applyExtractions(objects: ObjectStore, editais: Edital[], now: Da
   return out;
 }
 
+const searchWrapper = z.object({
+  id: z.string().regex(/^[a-f0-9]{32}$/),
+  modelo: z.string().regex(/^[A-Za-z0-9._-]{1,60}$/).optional(),
+  falha: z.string().max(60).optional(),
+  dados: z.unknown().optional(),
+});
+
+interface SearchOutcome {
+  editais: Edital[];
+  applied: number;
+  validKeys: string[];
+  invalidKeys: string[];
+}
+
+/**
+ * Apply the web search files to the editais they reference. Same trust model as applyExtractions: size limits,
+ * a strict wrapper, only the searched fields are read, and every quote is checked against the downloaded page.
+ * It runs after the edital extractions of the same run, so an edital value always wins over a search value.
+ */
+async function applySearches(objects: ObjectStore, editais: Edital[], now: Date, log: (m: string, f?: Record<string, unknown>) => void): Promise<SearchOutcome> {
+  const out: SearchOutcome = { editais, applied: 0, validKeys: [], invalidKeys: [] };
+  const keys = (await objects.list(SEARCHES_PREFIX))
+    .filter((k) => /^inbox\/searches\/[a-f0-9]{32}\.json$/.test(k))
+    .sort()
+    .slice(0, MAX_SEARCH_FILES);
+  if (keys.length === 0) return out;
+  const byDoc = new Map<string, number>();
+  editais.forEach((e, i) => byDoc.set(documentKey(e.urlOriginal), i));
+  const next = [...editais];
+  for (const key of keys) {
+    const body = await objects.get(key);
+    const parsed = (() => {
+      if (!body || body.byteLength > MAX_SEARCH_BYTES) return null;
+      try {
+        const w = searchWrapper.safeParse(JSON.parse(Buffer.from(body).toString("utf8")));
+        return w.success ? w.data : null;
+      } catch {
+        return null;
+      }
+    })();
+    const idx = parsed ? byDoc.get(parsed.id) : undefined;
+    if (!parsed || idx === undefined) {
+      out.invalidKeys.push(key);
+      continue;
+    }
+    const edital = next[idx] as Edital;
+    if ((edital.buscaTentativas ?? 0) >= MAX_SEARCH_ATTEMPTS) {
+      out.invalidKeys.push(key);
+      continue;
+    }
+    const sources = new Map<string, string | undefined>();
+    const textKeys: string[] = [];
+    for (const url of parsed.falha === undefined ? sourceUrlsOf(parsed.dados) : []) {
+      const textKey = `${SEARCH_TEXT_PREFIX}${documentKey(url)}.txt`;
+      textKeys.push(textKey);
+      const bytes = await objects.get(textKey);
+      sources.set(url, bytes && bytes.byteLength <= MAX_SEARCH_TEXT_BYTES ? Buffer.from(bytes).toString("utf8") : undefined);
+    }
+    const result = parsed.falha !== undefined || parsed.dados === undefined ? { extracao: {}, issues: ["saida_invalida"] } : validateSearch(parsed.dados, { now, publicadoEm: edital.publicadoEm, sources });
+    next[idx] = applySearch(edital, result, { now });
+    out.applied += 1;
+    log("search validated", { key: parsed.id, campos: Object.keys(result.extracao), issues: result.issues.slice(0, 20) });
+    out.validKeys.push(key, ...textKeys);
+  }
+  out.editais = next;
+  return out;
+}
+
 /** Longer than the Lambda timeout (5 min), so a live run is never overtaken; a crashed run frees itself after this. */
 export const LOCK_TTL_SECONDS = 360;
 
@@ -335,6 +411,7 @@ async function runUnlocked(event: PipelineEvent, deps: PipelineDeps): Promise<Pi
   const extraStatus: Record<string, SourceStatus> = {};
   let inbox: InboxOutcome | null = null;
   let extractions: ExtractionOutcome | null = null;
+  let searches: SearchOutcome | null = null;
 
   if (event.mode === "collect") {
     for (const c of deps.collectors) {
@@ -407,6 +484,15 @@ async function runUnlocked(event: PipelineEvent, deps: PipelineDeps): Promise<Pi
     }
   }
 
+  if (event.mode === "ingest") {
+    try {
+      searches = await applySearches(deps.objects, merged, now, log);
+      merged = searches.editais;
+    } catch (err) {
+      log("search ingest failed", { erro: errMessage(err) });
+    }
+  }
+
   let conflicts = 0;
   if (results.some((r) => r.ok)) {
     for (const e of merged) {
@@ -444,12 +530,12 @@ async function runUnlocked(event: PipelineEvent, deps: PipelineDeps): Promise<Pi
 
   if (decision.publish) {
     await publishAtomic(deps.objects, decision.editais, meta, now);
-    for (const key of [...(inbox?.validKeys ?? []), ...(extractions?.validKeys ?? [])]) await deps.objects.delete(key);
+    for (const key of [...(inbox?.validKeys ?? []), ...(extractions?.validKeys ?? []), ...(searches?.validKeys ?? [])]) await deps.objects.delete(key);
   } else {
     // Keep the previous editais.json byte for byte; only record the failure in meta.json.
     await deps.objects.put(META_KEY, enc(metaSchema.parse(meta)), JSON_PUT);
   }
-  for (const key of [...(inbox?.invalidKeys ?? []), ...(extractions?.invalidKeys ?? [])]) await deps.objects.delete(key);
+  for (const key of [...(inbox?.invalidKeys ?? []), ...(extractions?.invalidKeys ?? []), ...(searches?.invalidKeys ?? [])]) await deps.objects.delete(key);
 
   log("run finished", { mode: event.mode, published: decision.publish, reason: decision.reason, total: decision.editais.length });
   return {

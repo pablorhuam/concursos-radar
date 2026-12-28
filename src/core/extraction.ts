@@ -287,7 +287,8 @@ function extractedValue(c: { valor: unknown }, f: (typeof SCALAR_FIELDS)[number]
  * Merge a validation result into an edital. Rules:
  * - id, urlOriginal, status and every legacy field are never changed (the model cannot touch identity).
  * - A field that disagrees with a value a deterministic source already reported is dropped unless it is confirmado.
- * - A previously confirmado field is never replaced by a nao_confirmado one (a worse re-run cannot downgrade).
+ * - A previously confirmado field is never replaced by a nao_confirmado one (a worse re-run cannot downgrade),
+ *   unless the old value came from the web search (origem "busca"): the edital always wins over the search.
  * - A confirmado education level fills cargo.nivel only where the cargo has none.
  * - extracaoStatus and the attempt counter always move, so a failing edital stops being retried after MAX_ATTEMPTS.
  */
@@ -300,7 +301,8 @@ export function applyExtraction(edital: Edital, result: ValidationResult, meta: 
     const known = legacyValue(edital, f);
     if (incoming.status !== "confirmado" && known !== undefined && extractedValue(incoming, f) !== known) continue;
     const old = prev[f];
-    if (old?.status === "confirmado" && incoming.status !== "confirmado") continue;
+    // A value found by web search never blocks the edital: whatever the document yields replaces it.
+    if (old?.origem !== "busca" && old?.status === "confirmado" && incoming.status !== "confirmado") continue;
     next[f] = incoming;
   }
   if (result.extracao.cargos) next["cargos"] = result.extracao.cargos;
@@ -327,11 +329,16 @@ export function applyExtraction(edital: Edital, result: ValidationResult, meta: 
   };
 }
 
+/** True when the extraction holds something that came from the edital (values found by web search do not count). */
+function hasEditalData(e: Extracao | undefined): boolean {
+  return Object.values(e ?? {}).some((v) => (Array.isArray(v) ? v.length > 0 : v !== undefined && v.origem !== "busca"));
+}
+
 /** Marks an attempt that produced nothing usable (invalid output, no text, robots). Never removes earlier data. */
 export function markFailedAttempt(edital: Edital, now: Date, motivo: string): Edital {
   return {
     ...edital,
-    extracaoStatus: edital.extracao && Object.keys(edital.extracao).length > 0 ? "parcial" : "nao_extraido",
+    extracaoStatus: hasEditalData(edital.extracao) ? "parcial" : "nao_extraido",
     extraidoEm: now.toISOString(),
     extracaoTentativas: Math.min((edital.extracaoTentativas ?? 0) + 1, 100),
     extracaoMotivo: motivo.replace(/[^a-z0-9_:.-]/gi, "_").slice(0, 60),

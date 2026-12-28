@@ -22,6 +22,7 @@ const base = (over: Partial<Edital> = {}): Edital =>
     titulo: "Concurso publico 01/2025",
     publicadoEm: "2025-06-10",
     cargos: [{ nome: "Analista", carreiraId: "administrativa", escolaridade: "Superior" }],
+    carreiras: ["administrativa"],
     status: "aberto",
     classificadoPor: "regra",
     coletadoEm: "2025-06-10T10:00:00Z",

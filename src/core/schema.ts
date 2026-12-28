@@ -47,6 +47,8 @@ export const UFS = [
 
 export const campoStatusSchema = z.enum(["confirmado", "nao_confirmado"]);
 
+export const origemSchema = z.enum(["edital", "busca"]);
+
 /** One extracted field: value, confidence, validation status and the source quote. All of it is optional on the edital. */
 function campo<T extends z.ZodType>(valor: T) {
   return z.object({
@@ -55,6 +57,10 @@ function campo<T extends z.ZodType>(valor: T) {
     status: campoStatusSchema,
     trecho: z.string().max(300).optional(),
     pagina: z.number().int().positive().max(10_000).optional(),
+    /** Where the value came from. Absent means "edital" (data written before the web search fallback). */
+    origem: origemSchema.optional(),
+    /** Page the value was read from when origem is "busca". */
+    fonteUrl: z.url().max(500).refine((u) => u.startsWith("https://"), "https only").optional(),
   });
 }
 
@@ -118,6 +124,9 @@ export const editalSchema = z.object({
   modelo: z.string().min(1).max(60).optional(),
   /** Extraction attempts so far (retry budget is 3). */
   extracaoTentativas: z.number().int().min(0).max(100).optional(),
+  /** Web search attempts so far for the missing fields (budget is 3). */
+  buscaTentativas: z.number().int().min(0).max(3).optional(),
+  buscaEm: z.iso.datetime({ offset: true }).optional(),
   /** Why the document could not be read or extracted (robots, sem_texto, ...). Short code, never model prose. */
   extracaoMotivo: z.string().max(60).optional(),
 });
