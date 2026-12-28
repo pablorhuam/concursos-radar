@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -122,16 +122,27 @@ function prepareCwd(argv: string[]): string {
   return cwd;
 }
 
-export function runWithRealCli(argv: string[]): { status: number | null; stderr: string } {
+/** Async so the commands can run in parallel: each real CLI start costs ~0.5-1 s and they used to run one after another. */
+export function runWithRealCli(argv: string[]): Promise<{ status: number | null; stderr: string }> {
   const cwd = prepareCwd(argv);
-  const r = spawnSync("aws", [...argv, "--endpoint-url", "http://127.0.0.1:9", "--cli-connect-timeout", "2", "--cli-read-timeout", "2"], {
-    cwd,
-    env: isolatedEnv(cwd),
-    encoding: "utf8",
-    timeout: 30_000,
+  return new Promise((resolve) => {
+    const child = spawn("aws", [...argv, "--endpoint-url", "http://127.0.0.1:9", "--cli-connect-timeout", "2", "--cli-read-timeout", "2"], {
+      cwd,
+      env: isolatedEnv(cwd),
+      stdio: ["ignore", "ignore", "pipe"],
+      timeout: 30_000,
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (d: string) => (stderr += d));
+    child.on("error", (e) => resolve({ status: null, stderr: `${stderr}${e.message}` }));
+    child.on("close", (status) => resolve({ status, stderr }));
   });
-  return { status: r.status, stderr: r.stderr };
 }
+
+// Real CLI starts are slow (~0.5-1 s each, more on a loaded CI runner), so these two tests get a timeout sized to
+// that work instead of vitest's 5 s default, which the serial version sat right next to (5.6 s observed in CI).
+const CLI_TEST_TIMEOUT = 60_000;
 
 describe("workflow aws commands are accepted by the real AWS CLI parser", () => {
   it("finds the aws commands, none hidden mid-line, all on the allowlist", () => {
@@ -147,20 +158,25 @@ describe("workflow aws commands are accepted by the real AWS CLI parser", () => 
     expect(found[0]?.argv).toEqual(["lambda", "invoke", "--function-name", "dummy-fn", "--payload", "{}", "out/r.json", "--bad-flag"]);
   });
 
-  it.runIf(hasAws || mustRun)("each command parses (exit is not 252; connection failure 255 is accepted)", () => {
-    expect(hasAws, "aws CLI must be on PATH in CI").toBe(true);
-    for (const c of commands) {
-      const r = runWithRealCli(c.argv);
-      expect(r.stderr, `${c.file}: ${c.line}`).not.toMatch(/Unknown options?|the following arguments are required|Invalid choice|Unknown output type/i);
-      expect(r.status, `${c.file}: ${c.line}\n${r.stderr}`).not.toBe(252);
-    }
-  });
+  it.runIf(hasAws || mustRun)(
+    "each command parses (exit is not 252; connection failure 255 is accepted)",
+    async () => {
+      expect(hasAws, "aws CLI must be on PATH in CI").toBe(true);
+      const results = await Promise.all(commands.map((c) => runWithRealCli(c.argv)));
+      commands.forEach((c, i) => {
+        const r = results[i] as { status: number | null; stderr: string };
+        expect(r.stderr, `${c.file}: ${c.line}`).not.toMatch(/Unknown options?|the following arguments are required|Invalid choice|Unknown output type/i);
+        expect(r.status, `${c.file}: ${c.line}\n${r.stderr}`).not.toBe(252);
+      });
+    },
+    CLI_TEST_TIMEOUT,
+  );
 
-  it.runIf(hasAws || mustRun)("the real parser does reject a flag that is invalid for the subcommand (checker sanity)", () => {
-    const r = runWithRealCli(["lambda", "invoke", "--function-name", "dummy-fn", "out/r.json", "--only-show-errors"]);
+  it.runIf(hasAws || mustRun)("the real parser does reject a flag that is invalid for the subcommand (checker sanity)", async () => {
+    const r = await runWithRealCli(["lambda", "invoke", "--function-name", "dummy-fn", "out/r.json", "--only-show-errors"]);
     expect(r.status).toBe(252);
     expect(r.stderr).toMatch(/Unknown options?: --only-show-errors/);
-  });
+  }, CLI_TEST_TIMEOUT);
 
   it.skipIf(hasAws || mustRun)("SKIPPED locally: aws CLI not on PATH (CI must have it and does not skip)", () => {
     expect(true).toBe(true);

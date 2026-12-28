@@ -94,7 +94,8 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         env:
           PREVIEW_URL: ${{ steps.out.outputs.url }}
-          EXPECT_SAMPLE: "true"
+          # Follow meta.json: sample data must be labelled as sample, real data must be real and fresh.
+          EXPECT_DATA: auto
           EXPECTED_BUILD: ${{ env.BUILD_ID }}
         run: npm run test:preview
 
@@ -108,5 +109,5 @@ jobs:
             echo ""
             echo "URL: $PREVIEW_URL"
             echo ""
-            echo "Sample data (meta.sample=true) is served until a real run publishes."
+            echo "Sample data (meta.sample=true) is served until a real run publishes; the smoke follows meta.json (EXPECT_DATA=auto)."
           } >> "$GITHUB_STEP_SUMMARY"

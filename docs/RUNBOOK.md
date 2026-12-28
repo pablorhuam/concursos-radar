@@ -48,6 +48,7 @@ Valores de contexto passados na linha de comando, nunca commitados: `githubOidcP
 1. `npx cdk bootstrap` para a conta e a região us-east-1 (usa sua sessão AWS; `CDK_DEFAULT_ACCOUNT` e `CDK_DEFAULT_REGION` vêm da CLI).
 2. Confira se a conta já tem provedor OIDC para `token.actions.githubusercontent.com`. Uma conta só pode ter um.
 3. Implante a stack compartilhada: `npx cdk deploy concursos-radar-github` e, quando já existir provedor, acrescente `-c githubOidcProviderArn=<arn>`.
+3a. Conferir o prefixo OIDC antes de qualquer deploy da stack compartilhada: `gh api repos/pablorhuam/concursos-radar/actions/oidc/customization/sub` (campo `sub_claim_prefix`). Ele deve ser igual a `REPOSITORY_SUB_PREFIX` em `infra/lib/github-stack.ts` (formato imutável `repo:OWNER@OWNER-ID/REPO@REPO-ID`, ver [OIDC reference](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)). Renomear ou transferir o repositório não muda o prefixo imutável; trocar de repositório (outro id) exige atualizar a constante, o teste `test/infra/oidc-trust.test.ts` e reimplantar a stack. Sintoma de prefixo errado: `Not authorized to perform sts:AssumeRoleWithWebIdentity`.
 4. Copie os dois ARNs das saídas para as variáveis `AWS_PREVIEW_ROLE_ARN` e `AWS_COLLECT_ROLE_ARN`.
 5. Cole `KIRO_API_KEY` como secret do Actions.
 6. Concorrência: a reserva da Lambda fica desligada por padrão, porque contas com a cota padrão de 10 execuções simultâneas rejeitam qualquer reserva ("decreases account's UnreservedConcurrentExecution below its minimum value of [10]"). Só use `-c reservedConcurrency=<número positivo>` depois de pedir aumento de cota. Execuções sobrepostas são evitadas pelo lock no DynamoDB (seção 9).
@@ -59,10 +60,10 @@ Todo push em `feat/**` e todo pull request roda `.github/workflows/preview-deplo
 Smoke manual contra o preview:
 
 ```
-PREVIEW_URL=<SiteUrl> EXPECT_SAMPLE=true npm run test:preview
+PREVIEW_URL=<SiteUrl> EXPECTED_BUILD=<sha curto> npm run test:preview
 ```
 
-O smoke confere que `index.html` declara `link rel=icon` para `/favicon.svg` e `apple-touch-icon`, pede os dois arquivos explicitamente (status 200 e content-type), registra MÉTODO URL STATUS e exige zero erros de console e de rede. Também grava capturas de tela em `preview-screenshots/` (ignorada pelo git). Com `EXPECT_SAMPLE=true`, confere os dados de amostra; sem ele, as checagens que dependem de dados reais não rodam.
+O smoke confere que `index.html` declara `link rel=icon` para `/favicon.svg` e `apple-touch-icon`, pede os dois arquivos explicitamente (status 200 e content-type), registra MÉTODO URL STATUS e exige zero erros de console e de rede. Também grava capturas de tela em `preview-screenshots/` (ignorada pelo git). `EXPECT_DATA` (`auto` por padrão) define o que o bucket deve servir. Em `auto` o smoke segue o `meta.json`: com `sample=true` exige o banner de amostra e pelo menos 1 edital; com `sample=false` exige ausência do banner, `editais.json` válido pelo schema de `src/core/schema.ts` com pelo menos 1 edital, todo `urlOriginal` na lista de hosts permitidos (`src/core/allowlist.ts`), nenhum título "AMOSTRA:", `meta.sources.headless.status` em ok ou parcial com `reportedAt` de menos de 13 h e `counts.total` igual ao número de editais. `EXPECT_DATA=sample` ou `real` fixa a expectativa e falha se o `meta.json` disser outra coisa.
 
 Dados de amostra: o preview serve `editais.json` e `meta.json` com `sample=true` e o banner "DADOS DE AMOSTRA". O workflow roda `scripts/seed-sample.ts`, que só grava quando nenhum dos dois arquivos existe. À mão:
 

@@ -58,6 +58,8 @@ export interface PipelineSummary {
   conflicts: number;
 }
 
+/** Name the sample seed (scripts/build-sample-data.ts) uses in meta.sources. */
+const SAMPLE_SOURCE = "amostra";
 const servedSchema = z.object({ editais: z.array(editalSchema) });
 
 /**
@@ -428,6 +430,9 @@ async function runUnlocked(event: PipelineEvent, deps: PipelineDeps): Promise<Pi
 
   // Sources that did not run keep their last known status.
   const sources: Record<string, SourceStatus> = { ...(prevMeta?.sources ?? {}), ...decision.sourceStatus, ...extraStatus };
+  // "amostra" is the seed's stand-in for a source, not a collector. Once real data is published it no longer
+  // contributes anything, so keeping its last "ok" would report a source that did not produce the served editais.
+  if (decision.publish) delete sources[SAMPLE_SOURCE];
   // When nothing is published the served editais.json stays as it was, so meta must keep describing it:
   // sample data stays labelled as sample (a run with no data must never turn sample data into "real").
   const keepSample = !decision.publish && prevMeta?.sample === true;

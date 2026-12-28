@@ -63,6 +63,13 @@ describe("workflows", () => {
     expect(smoke.env?.["EXPECTED_BUILD"]).toBe("${{ env.BUILD_ID }}");
   });
 
+  it("preview-deploy smoke follows meta.json (EXPECT_DATA=auto) instead of pinning sample data forever", () => {
+    const smoke = steps("preview-deploy.yml", "deploy")[indexOfStep(steps("preview-deploy.yml", "deploy"), "Smoke test")]!;
+    expect(smoke.env?.["EXPECT_DATA"]).toBe("auto");
+    expect(smoke.env).not.toHaveProperty("EXPECT_SAMPLE");
+    expect(raw("preview-deploy.yml")).not.toContain("EXPECT_SAMPLE");
+  });
+
   it("collect-headless schedules itself every 6 hours (no dispatch token needed), keeps manual dispatch, runs the script through bash and skips without KIRO_API_KEY", () => {
     const w = load("collect-headless.yml");
     expect(Object.keys(w["on"]).sort()).toEqual(["schedule", "workflow_dispatch"]);

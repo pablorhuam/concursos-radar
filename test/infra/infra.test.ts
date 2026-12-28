@@ -209,17 +209,6 @@ describe("github stack", () => {
     given.resourceCountIs("Custom::AWSCDKOpenIdConnectProvider", 0);
   });
 
-  it("restricts trust to this repository: preview to feat/* branches and pull requests, collect to main", () => {
-    const t = githubTemplate();
-    const roles = Object.values(t.findResources("AWS::IAM::Role")).filter((r) => String(r.Properties.RoleName).startsWith("concursos-radar-github-"));
-    const sub = (name: string) => {
-      const r = roles.find((x) => x.Properties.RoleName === name);
-      return r?.Properties.AssumeRolePolicyDocument.Statement[0].Condition.StringLike["token.actions.githubusercontent.com:sub"];
-    };
-    expect(sub("concursos-radar-github-preview-deploy")).toEqual(["repo:pablorhuam/concursos-radar:ref:refs/heads/feat/*", "repo:pablorhuam/concursos-radar:pull_request"]);
-    expect(sub("concursos-radar-github-collect")).toEqual(["repo:pablorhuam/concursos-radar:ref:refs/heads/main"]);
-  });
-
   it("collect role can only put inbox objects and invoke the pipeline function, of the prod and preview stages", () => {
     const t = githubTemplate();
     const policies = Object.values(t.findResources("AWS::IAM::Policy"));

@@ -1,10 +1,20 @@
 import { ArnFormat, CfnOutput, Duration, Stack, Tags, type StackProps } from "aws-cdk-lib";
 import * as iam from "aws-cdk-lib/aws-iam";
 import type { Construct } from "constructs";
-import { names, PROJECT, REPOSITORY } from "./site-stack.js";
+import { names, PROJECT } from "./site-stack.js";
 
 const ISSUER = "token.actions.githubusercontent.com";
 const BOOTSTRAP_QUALIFIER = "hnb659fds";
+
+/**
+ * Prefix of the OIDC `sub` claim this repository emits. It uses GitHub's immutable subject format
+ * `repo:OWNER@OWNER-ID/REPO@REPO-ID` (https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims),
+ * not `repo:OWNER/REPO`. Confirm with:
+ *   gh api repos/pablorhuam/concursos-radar/actions/oidc/customization/sub   (-> sub_claim_prefix)
+ * The owner and repository ids are public (not secrets, and not AWS account ids). The legacy format is deliberately
+ * NOT trusted: this repository never emits it, so accepting it would only widen the trust.
+ */
+export const REPOSITORY_SUB_PREFIX = "repo:pablorhuam@322740/concursos-radar@1514256415";
 
 export interface GithubStackProps extends StackProps {
   /** ARN of an existing GitHub OIDC provider (context `githubOidcProviderArn`). When absent the provider is created. */
@@ -25,11 +35,12 @@ export class GithubStack extends Stack {
       ? iam.OpenIdConnectProvider.fromOpenIdConnectProviderArn(this, "GithubOidc", props.oidcProviderArn)
       : new iam.OpenIdConnectProvider(this, "GithubOidc", { url: `https://${ISSUER}`, clientIds: ["sts.amazonaws.com"] });
 
-    const trust = (subs: string[]) =>
-      new iam.WebIdentityPrincipal(provider.openIdConnectProviderArn, {
-        StringEquals: { [`${ISSUER}:aud`]: "sts.amazonaws.com" },
-        StringLike: { [`${ISSUER}:sub`]: subs },
-      });
+    const aud = { [`${ISSUER}:aud`]: "sts.amazonaws.com" };
+    // Exact match, no wildcard (a wildcard is only used where a branch pattern needs it: the preview role).
+    const trustExact = (sub: string) =>
+      new iam.WebIdentityPrincipal(provider.openIdConnectProviderArn, { StringEquals: { ...aud, [`${ISSUER}:sub`]: sub } });
+    const trustLike = (subs: string[]) =>
+      new iam.WebIdentityPrincipal(provider.openIdConnectProviderArn, { StringEquals: aud, StringLike: { [`${ISSUER}:sub`]: subs } });
 
     const preview = names("preview");
     const prod = names("prod");
@@ -38,7 +49,7 @@ export class GithubStack extends Stack {
     // get no OIDC token from GitHub, and the workflow also skips them.
     const previewRole = new iam.Role(this, "PreviewDeployRole", {
       roleName: `${PROJECT}-github-preview-deploy`,
-      assumedBy: trust([`repo:${REPOSITORY}:ref:refs/heads/feat/*`, `repo:${REPOSITORY}:pull_request`]),
+      assumedBy: trustLike([`${REPOSITORY_SUB_PREFIX}:ref:refs/heads/feat/*`, `${REPOSITORY_SUB_PREFIX}:pull_request`]),
       maxSessionDuration: Duration.hours(1),
     });
     previewRole.addToPolicy(
@@ -78,11 +89,13 @@ export class GithubStack extends Stack {
       }),
     );
 
-    // Headless collection role: only the default branch, only the inbox and the pipeline function, of the two stages
+    // Headless collection role: only the default branch (workflow_dispatch and schedule both run on main and issue the
+    // same `ref:refs/heads/main` subject). No extra workflow claim: `job_workflow_ref` is documented for reusable
+    // workflows only and AWS condition-key support for it could not be confirmed, so it is not added. Only the inbox and the pipeline function, of the two stages
     // (preview is where real collection runs until the owner deploys production).
     const collectRole = new iam.Role(this, "CollectRole", {
       roleName: `${PROJECT}-github-collect`,
-      assumedBy: trust([`repo:${REPOSITORY}:ref:refs/heads/main`]),
+      assumedBy: trustExact(`${REPOSITORY_SUB_PREFIX}:ref:refs/heads/main`),
       maxSessionDuration: Duration.hours(1),
     });
     collectRole.addToPolicy(

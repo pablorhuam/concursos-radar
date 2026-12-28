@@ -2,9 +2,17 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { Recorder } from "../e2e/fixtures/test.js";
+import { isAllowedUrl } from "../src/core/allowlist.js";
+import { editalSchema, metaSchema } from "../src/core/schema.js";
 
 const base = process.env["PREVIEW_URL"] ?? "";
-const expectSample = process.env["EXPECT_SAMPLE"] === "true";
+/**
+ * What the bucket must be serving. "auto" (default) follows meta.json: sample data must be labelled as sample, real data
+ * must be real and fresh. "sample" and "real" pin the expectation, so a manual run can fail on the wrong state.
+ */
+const expectData = process.env["EXPECT_DATA"] ?? "auto";
+/** The headless collection runs every 6 h; a report older than this means collection stopped. */
+const MAX_HEADLESS_AGE_MS = 13 * 60 * 60 * 1000;
 /** Short sha of the build that must be live. CI sets it from the deployed commit; locally it is HEAD. */
 const expectedBuild = process.env["EXPECTED_BUILD"] ?? execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
 
@@ -53,13 +61,30 @@ test("preview serves the page, the data files and security headers without conso
 
   const meta = await request.get("/meta.json");
   expect(meta.status(), "GET /meta.json status").toBe(200);
-  const body = (await meta.json()) as { sample: boolean; banner?: string };
-  if (expectSample) {
-    expect(body.sample).toBe(true);
-    await expect(page.getByRole("heading", { name: "Dados de amostra, não são editais reais" })).toBeVisible();
-    const editais = await request.get("/editais.json");
-    expect(editais.status(), "GET /editais.json status").toBe(200);
-    expect(((await editais.json()) as { editais: unknown[] }).editais.length).toBeGreaterThan(0);
+  const metaJson: unknown = await meta.json();
+  const body = metaJson as { sample: boolean };
+  expect(["auto", "sample", "real"], "EXPECT_DATA must be auto, sample or real").toContain(expectData);
+  if (expectData !== "auto") expect(body.sample, `meta.sample with EXPECT_DATA=${expectData}`).toBe(expectData === "sample");
+  const editais = await request.get("/editais.json");
+  expect(editais.status(), "GET /editais.json status").toBe(200);
+  const served = ((await editais.json()) as { editais: unknown[] }).editais;
+  expect(served.length, "editais.json must list at least one edital").toBeGreaterThan(0);
+  const banner = page.getByRole("heading", { name: "Dados de amostra, não são editais reais" });
+  const parsed = served.map((e) => editalSchema.safeParse(e));
+  expect(parsed.flatMap((r, i) => (r.success ? [] : [`item ${i}: ${r.error.message.slice(0, 200)}`])), "editais.json items against src/core/schema.ts").toEqual([]);
+  const items = parsed.flatMap((r) => (r.success ? [r.data] : []));
+  if (body.sample) {
+    await expect(banner).toBeVisible();
+  } else {
+    await expect(banner, "real data must not show the sample banner").toHaveCount(0);
+    expect(items.filter((e) => /^AMOSTRA:/i.test(e.titulo)).map((e) => e.titulo), "real data must not carry sample titles").toEqual([]);
+    expect(items.filter((e) => !isAllowedUrl(e.urlOriginal)).map((e) => e.urlOriginal), "urlOriginal outside the host allowlist (src/core/allowlist.ts)").toEqual([]);
+    const m = metaSchema.parse(metaJson);
+    const headless = m.sources["headless"] as { status: string; reportedAt?: string } | undefined;
+    expect(["ok", "parcial"], `meta.sources.headless.status (${JSON.stringify(headless)})`).toContain(headless?.status);
+    const age = Date.now() - Date.parse(headless?.reportedAt ?? "");
+    expect(age, `meta.sources.headless.reportedAt ${headless?.reportedAt} must be within 13 h`).toBeLessThan(MAX_HEADLESS_AGE_MS);
+    expect(m.counts.total, "meta.counts.total matches editais.json").toBe(served.length);
   }
 });
 
