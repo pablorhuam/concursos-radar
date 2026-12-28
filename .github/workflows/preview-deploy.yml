@@ -1,0 +1,103 @@
+name: Preview deploy
+
+on:
+  push:
+    branches:
+      - "feat/**"
+  pull_request:
+
+permissions:
+  id-token: write
+  contents: read
+
+# There is a single preview stack: runs queue instead of racing each other.
+concurrency:
+  group: preview-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy preview stack and smoke test
+    # Pull requests from forks get no OIDC token and no variables.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AWS_PREVIEW_ROLE_ARN: ${{ vars.AWS_PREVIEW_ROLE_ARN }}
+    steps:
+      - name: Check configuration
+        id: gate
+        run: |
+          if [ -z "$AWS_PREVIEW_ROLE_ARN" ]; then
+            echo "::notice title=Preview deploy skipped::Repository variable AWS_PREVIEW_ROLE_ARN is not set. See docs/RUNBOOK.md."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.gate.outputs.enabled == 'true'
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.gate.outputs.enabled == 'true'
+        run: npm ci
+
+      - name: Configure AWS credentials (OIDC)
+        if: steps.gate.outputs.enabled == 'true'
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ vars.AWS_PREVIEW_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Build site
+        if: steps.gate.outputs.enabled == 'true'
+        run: npm run build
+
+      - name: Deploy preview stack
+        if: steps.gate.outputs.enabled == 'true'
+        run: npx cdk deploy concursos-radar-preview --require-approval never --outputs-file cdk-outputs.json
+
+      - name: Read stack outputs
+        id: out
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          url=$(jq -r '."concursos-radar-preview".SiteUrl' cdk-outputs.json)
+          bucket=$(jq -r '."concursos-radar-preview".SiteBucketName' cdk-outputs.json)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "bucket=$bucket" >> "$GITHUB_OUTPUT"
+
+      - name: Seed sample data (only when the bucket has no data yet)
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          SITE_BUCKET: ${{ steps.out.outputs.bucket }}
+        run: npx tsx scripts/seed-sample.ts
+
+      - name: Install Chromium for the smoke test
+        if: steps.gate.outputs.enabled == 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Smoke test against the preview URL
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          PREVIEW_URL: ${{ steps.out.outputs.url }}
+          EXPECT_SAMPLE: "true"
+        run: npm run test:preview
+
+      - name: Job summary
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          PREVIEW_URL: ${{ steps.out.outputs.url }}
+        run: |
+          {
+            echo "### Preview"
+            echo ""
+            echo "URL: $PREVIEW_URL"
+            echo ""
+            echo "Sample data (meta.sample=true) is served until a real run publishes."
+          } >> "$GITHUB_STEP_SUMMARY"

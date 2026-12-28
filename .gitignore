@@ -1,0 +1,9 @@
+node_modules
+dist
+cdk.out
+.env
+test-results
+playwright-report
+.agents/
+e2e-screenshots
+preview-screenshots

@@ -1,0 +1,49 @@
+{
+  "name": "concursos-radar",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "npm run build && playwright test",
+    "build": "tsx scripts/build-web.ts",
+    "synth": "npm run build && cdk synth --quiet",
+    "check:iac-rules": "node scripts/check-iac-rules.mjs",
+    "sample:data": "tsx scripts/build-sample-data.ts",
+    "scan:secrets": "node scripts/scan-secrets.mjs",
+    "test:preview": "playwright test -c playwright.preview.config.ts",
+    "seed:sample": "tsx scripts/seed-sample.ts",
+    "synth:preview": "npm run build && cdk synth --quiet concursos-radar-preview",
+    "synth:prod": "npm run build && cdk synth --quiet concursos-radar-prod"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "aws-cdk": "^2.1152.0",
+    "aws-sdk-client-mock": "^4.1.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "tsx": "^4.23.16",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1197.0",
+    "@aws-sdk/client-s3": "^3.1197.0",
+    "@aws-sdk/client-ssm": "^3.1197.0",
+    "@aws-sdk/lib-dynamodb": "^3.1197.0",
+    "aws-cdk-lib": "^2.279.0",
+    "constructs": "^10.8.1",
+    "fast-xml-parser": "^5.12.2",
+    "zod": "^4.6.7"
+  }
+}

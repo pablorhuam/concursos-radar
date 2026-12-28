@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#f4f6f2">
+  <meta name="color-scheme" content="light">
+  <title>Concursos abertos</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#resultados">Ir para os resultados</a>
+
+  <header class="top">
+    <h1>Concursos abertos</h1>
+    <p class="sub">Publicados nos últimos 30 dias, com inscrição em andamento</p>
+    <p id="updated" class="updated"></p>
+    <p class="notice">Agregador informativo, confira no edital oficial</p>
+  </header>
+
+  <div id="banners" class="banners"></div>
+
+  <div class="layout">
+    <section id="filtros" class="filters" aria-labelledby="filtros-titulo">
+      <h2 id="filtros-titulo">Filtros</h2>
+
+      <div role="group" aria-labelledby="carreira-titulo" class="group">
+        <h3 id="carreira-titulo" class="group-title">Carreira</h3>
+        <div id="chips" class="chips"></div>
+      </div>
+
+      <div class="selects">
+        <div class="field">
+          <label for="uf">Estado</label>
+          <select id="uf"><option value="">Todos</option></select>
+        </div>
+        <div class="field">
+          <label for="esfera">Esfera</label>
+          <select id="esfera">
+            <option value="">Todas</option>
+            <option value="federal">Federal</option>
+            <option value="estadual">Estadual</option>
+            <option value="municipal">Municipal</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="filter-actions">
+        <button type="button" id="limpar" class="btn btn-quiet">Limpar filtros</button>
+        <button type="button" id="fechar" class="btn btn-primary sheet-close">Ver resultados</button>
+      </div>
+    </section>
+
+    <main id="main" class="results">
+      <h2 id="resultados" tabindex="-1">Concursos</h2>
+      <p id="count" class="count" role="status"></p>
+      <div id="state"></div>
+      <ul id="lista" class="list" aria-busy="true"></ul>
+    </main>
+  </div>
+
+  <div class="bar">
+    <button type="button" id="filtros-toggle" class="btn btn-primary" aria-expanded="false" aria-controls="filtros">
+      Filtros<span id="filtros-ativos" class="badge" hidden></span>
+    </button>
+  </div>
+</body>
+</html>
