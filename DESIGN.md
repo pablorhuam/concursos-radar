@@ -144,6 +144,19 @@ A conta real tem cota de concorrência 10 e rejeita qualquer reserva (`ReservedC
 
 Primeiro grava cópias imutáveis em `versions/<timestamp>/`, depois troca os arquivos ao vivo por cópia no servidor (`editais.json`, depois `meta.json`). Falha antes da primeira cópia deixa o ao vivo intocado. Um conjunto vazio ou inválido nunca é publicado.
 
+## Cache e versionamento do site
+
+Problema: sem `Cache-Control` e com nomes fixos, o navegador reaproveitava um `app.js` antigo por frescor heurístico depois de um deploy (ver `docs/ACCEPTANCE.md`, linhas K1 a K7). Escolha: nomes com hash de conteúdo mais cabeçalhos por grupo, em vez de uma response headers policy, porque o hash resolve também o cache do CloudFront e do navegador de uma vez e não depende de regra por caminho.
+
+| Grupo | Arquivos | `Cache-Control` |
+|---|---|---|
+| páginas | `index.html`, `privacidade.html` e os atalhos `app.js` e `styles.css` | `no-cache` (revalida sempre, o ETag mantém a resposta em 304) |
+| assets com hash | `app.<hash>.js`, `styles.<hash>.css` | `public, max-age=31536000, immutable` |
+| ícones | `favicon.svg`, `apple-touch-icon.png` (nome fixo) | `public, max-age=86400` |
+| dados | `editais.json`, `meta.json` (gravados pelo pipeline) | `public, max-age=60`; o CloudFront guarda por 5 minutos |
+
+`scripts/web-build.ts` calcula o hash (10 hex de SHA-256), reescreve o HTML e grava `<meta name="build">` com o id do build, o mesmo texto vai no bundle (`document.documentElement.dataset.build`). O id é `BUILD_ID` (a CI usa o sha curto do commit) ou o sha curto do HEAD. `app.js` e `styles.css` continuam como atalhos de uma linha que apontam para os arquivos com hash, para páginas antigas ainda em cache. A infraestrutura usa um `BucketDeployment` por grupo (`WEB_CACHE_GROUPS` em `infra/lib/site-stack.ts`): assets e ícones primeiro, páginas por último, com a invalidação `/*` depois das páginas; `prune` fica desligado, então os assets de deploys anteriores continuam para clientes em andamento (a política do bucket libera `app.*.js` e `styles.*.css`) e `editais.json`, `meta.json`, `inbox/` e `versions/` nunca são tocados. A política de cache do CloudFront dos assets tem TTL mínimo 0: quem decide é o `Cache-Control` da origem. O smoke do preview confere cabeçalhos, id do build servido e o id que o navegador executa (`EXPECTED_BUILD`).
+
 ## Convenções
 
 TypeScript estrito, ESM, imports relativos com `.js`. Interface em português, sem script inline (CSP `default-src 'self'`). Fontes do sistema, um acento verde-azulado, alvos de toque de pelo menos 44 px, texto de pelo menos 16 px, filtros em uma folha inferior na zona do polegar.

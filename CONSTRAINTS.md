@@ -14,6 +14,7 @@
 | Regra estática de IaC (sem WAF, NAT, VPC, RDS, API Gateway, balanceador) | `npm run check:iac-rules` |
 | Varredura de segredos e ids de 12 dígitos | `npm run scan:secrets` |
 | Smoke do preview publicado, com filtros, campos e assinatura em modo de teste | `PREVIEW_URL=<SiteUrl> npm run test:preview` |
+| Cache e versão publicada: `Cache-Control` das páginas (`no-cache`) e dos assets com hash (`immutable`), id do build servido igual ao esperado, 1 link de edital oficial por card em contexto novo | `PREVIEW_URL=<SiteUrl> EXPECTED_BUILD=<sha curto> npm run test:preview` (teste "preview serves THIS build"), `test/infra/cache-headers.test.ts`, `e2e/cache-versioning.spec.ts` |
 | Extração: validação por campo, limiar 0,85, fallback e reprocessamento | `test/unit/extraction.test.ts`, `test/integration/extraction.test.ts`, `test/unit/headless-extract.test.ts` (dentro de `npm test`) |
 | Assinatura: cadastro, dupla confirmação, cancelamento, resumo e contrato cliente e servidor | `test/integration/subscriptions.test.ts`, `test/integration/web-assinatura-contract.test.ts`, `e2e/assinatura.spec.ts` |
 | Envio real desligado por padrão em todos os ambientes (`SENDING_ENABLED=false`) | `test/infra/subscriptions-infra.test.ts` (dentro de `npm test`) |
@@ -23,7 +24,7 @@
 
 | Limite | Valor/linha de base | Como medir |
 |---|---|---|
-| Tamanho de `dist/web` | 532226 bytes (`app.js` 504930, 109632 gzip), medido em 2026-12-28 depois de `npm run build`. Antes desta rodada: 481381 (PR #1) e 483358 (depois do esquema de extração). Subiu 50845 bytes em relação ao PR #1. Justificativa: filtros novos (`web/filters.ts`), bloco de cinco campos (`web/campos.ts`), telas de assinatura (`web/assinatura.ts`, `web/assinatura-view.ts`), a página `privacidade.html` e o esquema zod compartilhado com os campos de extração e de assinatura; o limite passa a ser "não crescer" a partir deste valor | `npm run build && du -sb dist/web` |
+| Tamanho de `dist/web` | 533002 bytes (`app.<hash>.js` 505365), medido em 2026-12-28 depois de `npm run build`; subiu 776 bytes em relação a 532226 por causa do id do build, dos atalhos `app.js` e `styles.css` e do atributo `data-build`, justificado por K3 em `docs/ACCEPTANCE.md`. Antes: 532226 (`app.js` 504930, 109632 gzip). Antes desta rodada: 481381 (PR #1) e 483358 (depois do esquema de extração). Subiu 50845 bytes em relação ao PR #1. Justificativa: filtros novos (`web/filters.ts`), bloco de cinco campos (`web/campos.ts`), telas de assinatura (`web/assinatura.ts`, `web/assinatura-view.ts`), a página `privacidade.html` e o esquema zod compartilhado com os campos de extração e de assinatura; o limite passa a ser "não crescer" a partir deste valor | `npm run build && du -sb dist/web` |
 | Testes unitários, de integração e de infraestrutura | 586 testes em 36 arquivos (eram 297 em 20 no PR #1) | `npm test` |
 | Testes E2E em Chromium real | 137 passam e 2 são pulados de propósito (capturas de tela só no projeto iPhone); eram 57 no PR #1 | `npm run test:e2e` |
 | Violações axe sérias ou críticas | 0 | `npm run test:e2e` |
@@ -51,7 +52,7 @@ Mudança que piora um limite só entra com justificativa explícita e aprovaçã
 | `npm run test:e2e` | sim | sim (instala Chromium) | bloqueia |
 | `npm run synth` e `check:iac-rules` | sim | sim | bloqueia |
 | `npm run scan:secrets` | sim | sim | bloqueia |
-| `npm run test:preview` | sim, contra a URL publicada | sim, após o deploy do preview (`preview-deploy.yml`) | bloqueia |
+| `npm run test:preview` (inclui cabeçalhos de cache e versão publicada) | sim, contra a URL publicada | sim, após o deploy do preview (`preview-deploy.yml`, com `EXPECTED_BUILD` igual ao `BUILD_ID` do build) | bloqueia |
 | Checagens de extração, assinatura, envio desligado e documentos | sim (dentro de `npm test`) | sim | bloqueia |
 | Execução real da extração e envio real | não, nunca sem aprovação do dono | não | não bloqueia; depende do dono (`docs/RUNBOOK.md`) |
 | Revisão de PR com Kiro headless | não | sim, precisa de `KIRO_API_KEY` | achados tratados antes do merge |

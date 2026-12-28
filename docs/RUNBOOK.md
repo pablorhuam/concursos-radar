@@ -70,6 +70,18 @@ SITE_BUCKET=<saída SiteBucketName> npm run seed:sample          # não faz nada
 SITE_BUCKET=<saída SiteBucketName> npm run seed:sample -- --force
 ```
 
+### Confirmar a versão publicada e invalidar o cache
+
+Cada build grava o id (sha curto) em `<meta name="build">` e no bundle. Para conferir o que a URL serve, sem depender do cache do seu navegador:
+
+```
+curl -s <SiteUrl>/ | grep -o '<meta name="build"[^>]*>'
+curl -sI <SiteUrl>/ | grep -i cache-control                      # no-cache
+curl -sI <SiteUrl>/app.<hash>.js | grep -i cache-control        # public, max-age=31536000, immutable
+```
+
+O nome com hash do JS está no HTML (`<script type="module" src=...>`). O deploy já invalida `/*` depois de publicar as páginas. Para invalidar à mão: `aws cloudfront create-invalidation --distribution-id <id> --paths "/*"`. Como as páginas são `no-cache` e os assets têm hash, o navegador pega o build novo na visita seguinte sem limpar cache; se algo parecer velho, compare o id do `<meta name="build">` com o sha esperado antes de culpar o cache. O smoke faz essa comparação (`EXPECTED_BUILD`, preenchido pelo `preview-deploy.yml` com o sha do commit; local, use `git rev-parse --short HEAD`). Detalhes em `DESIGN.md`, seção "Cache e versionamento do site".
+
 O preview não dispara o workflow headless. A agenda de 6 horas ainda roda a Lambda, mas uma execução sem dados nunca publica: `editais.json` fica byte a byte e `meta.json` mantém `sample=true` e o banner. O CloudFront guarda os dois arquivos de dados por 5 minutos.
 
 ## 5. Produção (manual, não roda na CI)
