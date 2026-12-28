@@ -21,6 +21,10 @@ import {
   type Filters,
 } from "./data.js";
 
+/** Replaced by esbuild (scripts/web-build.ts). Exposed so a smoke test can tell which build a browser actually runs. */
+declare const __BUILD_ID__: string | undefined;
+document.documentElement.dataset["build"] = typeof __BUILD_ID__ === "string" ? __BUILD_ID__ : "dev";
+
 const carreiraNome = new Map(carreirasFile.carreiras.map((c) => [c.id, c.nome]));
 const ESFERA_NOME: Record<string, string> = { federal: "Federal", estadual: "Estadual", municipal: "Municipal" };
 /** Deadline rail is drawn against this many days; longer deadlines fill the rail. */

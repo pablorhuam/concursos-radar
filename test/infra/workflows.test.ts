@@ -51,6 +51,16 @@ describe("workflows", () => {
     expect(text).not.toMatch(/cdk (deploy|bootstrap) concursos-radar-prod/);
   });
 
+  it("preview-deploy builds with BUILD_ID and runs the smoke with the same EXPECTED_BUILD (head sha), so a stale build fails the smoke", () => {
+    const list = steps("preview-deploy.yml", "deploy");
+    const id = indexOfStep(list, "Compute build id");
+    expect(list[id]!.env?.["HEAD_SHA"]).toContain("github.event.pull_request.head.sha");
+    expect(list[id]!.run).toContain("BUILD_ID=");
+    expect(id).toBeLessThan(indexOfStep(list, "Build site"));
+    const smoke = list[indexOfStep(list, "Smoke test")]!;
+    expect(smoke.env?.["EXPECTED_BUILD"]).toBe("${{ env.BUILD_ID }}");
+  });
+
   it("collect-headless is dispatch-only, runs the script through bash and skips without KIRO_API_KEY", () => {
     const w = load("collect-headless.yml");
     expect(Object.keys(w["on"])).toEqual(["workflow_dispatch"]);

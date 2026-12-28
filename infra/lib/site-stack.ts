@@ -24,6 +24,24 @@ import { fileURLToPath } from "node:url";
 
 export type Stage = "preview" | "prod";
 
+export interface WebCacheGroup {
+  include: readonly string[];
+  cacheControl: string;
+}
+
+/**
+ * Cache-Control per kind of file in dist/web (see DESIGN.md, "Cache e versionamento").
+ * - pages: always revalidated (ETag keeps it a cheap 304), so a deploy is visible on the next load. app.js and
+ *   styles.css are no-cache shims that forward to the hashed files for pages an old client still has cached.
+ * - hashed: content-hashed names, never change, cached for a year.
+ * - icons: fixed names, so a moderate lifetime.
+ */
+export const WEB_CACHE_GROUPS = {
+  pages: { include: ["index.html", "privacidade.html", "app.js", "styles.css"], cacheControl: "no-cache" },
+  hashed: { include: ["app.*.js", "styles.*.css"], cacheControl: "public, max-age=31536000, immutable" },
+  icons: { include: ["favicon.svg", "apple-touch-icon.png"], cacheControl: "public, max-age=86400" },
+} as const satisfies Record<string, WebCacheGroup>;
+
 export const PROJECT = "concursos-radar";
 export const REPOSITORY = "pablorhuam/concursos-radar";
 
@@ -228,8 +246,10 @@ export class SiteStack extends Stack {
       },
     });
     const assetsCache = new cloudfront.CachePolicy(this, "AssetsCache", {
+      // minTtl 0: the origin's Cache-Control decides (no-cache for pages, a year for hashed assets). A positive minTtl
+      // would make the edge keep an HTML page for that long even though the origin says no-cache.
       defaultTtl: Duration.days(1),
-      minTtl: Duration.hours(1),
+      minTtl: Duration.seconds(0),
       maxTtl: Duration.days(365),
       enableAcceptEncodingGzip: true,
       enableAcceptEncodingBrotli: true,
@@ -244,7 +264,8 @@ export class SiteStack extends Stack {
     const origin = origins.S3BucketOrigin.withOriginAccessControl(bucket);
     // The OAC policy allows GetObject on the whole bucket. CloudFront may only read what the site needs:
     // the built web assets plus the two published data files. inbox/, versions/ and any other prefix are denied.
-    const publicKeys = [...new Set([...listKeys(props.webAssetPath), "editais.json", "meta.json"])];
+    // Hashed names are matched by pattern so assets of the previous deploy keep working for pages in flight.
+    const publicKeys = [...new Set([...listKeys(props.webAssetPath), ...WEB_CACHE_GROUPS.hashed.include, "editais.json", "meta.json"])];
     bucket.addToResourcePolicy(
       new iam.PolicyStatement({
         sid: "CloudFrontReadsOnlyPublicKeys",
@@ -305,15 +326,24 @@ export class SiteStack extends Stack {
     });
 
     // Static assets only. Published data (editais.json, meta.json) is never part of a deploy, so a
-    // deploy cannot overwrite it; prune is off for the same reason.
-    new s3deploy.BucketDeployment(this, "WebAssets", {
-      sources: [s3deploy.Source.asset(props.webAssetPath)],
-      destinationBucket: bucket,
-      exclude: ["editais.json", "meta.json", "inbox/*", "versions/*"],
-      prune: false,
-      distribution,
-      distributionPaths: ["/*"],
-    });
+    // deploy cannot overwrite it; prune is off for the same reason (and so older hashed assets stay for clients in flight).
+    // One deployment per cache group, because S3 object metadata (Cache-Control) is what CloudFront and browsers see.
+    // Order matters: hashed assets and icons first, the pages that reference them last, then the invalidation.
+    const dataExcludes = ["editais.json", "meta.json", "inbox/*", "versions/*"];
+    const deployGroup = (id: string, group: WebCacheGroup, extra: Partial<s3deploy.BucketDeploymentProps> = {}) =>
+      new s3deploy.BucketDeployment(this, id, {
+        sources: [s3deploy.Source.asset(props.webAssetPath)],
+        destinationBucket: bucket,
+        exclude: [...dataExcludes, "*"],
+        include: [...group.include],
+        cacheControl: [s3deploy.CacheControl.fromString(group.cacheControl)],
+        prune: false,
+        ...extra,
+      });
+    const hashed = deployGroup("WebAssets", WEB_CACHE_GROUPS.hashed);
+    const icons = deployGroup("WebIcons", WEB_CACHE_GROUPS.icons);
+    const pages = deployGroup("WebPages", WEB_CACHE_GROUPS.pages, { distribution, distributionPaths: ["/*"] });
+    pages.node.addDependency(hashed, icons);
 
     // ---------- Pipeline ----------
     const dispatch = props.headlessDispatch ?? isProd;

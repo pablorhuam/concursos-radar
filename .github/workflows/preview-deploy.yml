@@ -55,6 +55,14 @@ jobs:
           role-to-assume: ${{ vars.AWS_PREVIEW_ROLE_ARN }}
           aws-region: us-east-1
 
+      # The same short sha goes into the built site (BUILD_ID) and into the smoke test (EXPECTED_BUILD), so the smoke
+      # fails when the public URL serves any other build. A pull_request run checks out a merge commit, hence the head sha.
+      - name: Compute build id
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: echo "BUILD_ID=${HEAD_SHA:0:7}" >> "$GITHUB_ENV"
+
       - name: Build site
         if: steps.gate.outputs.enabled == 'true'
         run: npm run build
@@ -87,6 +95,7 @@ jobs:
         env:
           PREVIEW_URL: ${{ steps.out.outputs.url }}
           EXPECT_SAMPLE: "true"
+          EXPECTED_BUILD: ${{ env.BUILD_ID }}
         run: npm run test:preview
 
       - name: Job summary

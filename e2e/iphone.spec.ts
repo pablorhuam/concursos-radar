@@ -6,7 +6,8 @@ test.describe("iPhone 13 (Chromium com viewport e user agent de iPhone)", () => 
     await page.goto("/");
     await expect(page.locator("#lista > li.card").first()).toBeVisible();
     await expect(page.locator('meta[name="viewport"]')).toHaveAttribute("content", /viewport-fit=cover/);
-    const css = await (await page.request.get("/styles.css")).text();
+    const href = await page.locator('link[rel="stylesheet"]').getAttribute("href");
+    const css = await (await page.request.get(href ?? "/styles.css")).text();
     expect(css).toContain("env(safe-area-inset-bottom)");
     expect(css).toContain("env(safe-area-inset-left)");
     expect(css).toContain("env(safe-area-inset-right)");

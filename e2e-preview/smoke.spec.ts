@@ -1,9 +1,12 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { Recorder } from "../e2e/fixtures/test.js";
 
 const base = process.env["PREVIEW_URL"] ?? "";
 const expectSample = process.env["EXPECT_SAMPLE"] === "true";
+/** Short sha of the build that must be live. CI sets it from the deployed commit; locally it is HEAD. */
+const expectedBuild = process.env["EXPECTED_BUILD"] ?? execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
 
 // Outside CI an unset URL skips; in CI (or with a wrong URL) the test fails instead of passing silently.
 test.skip(base === "" && !process.env["CI"], "PREVIEW_URL is not set");
@@ -60,6 +63,52 @@ test("preview serves the page, the data files and security headers without conso
   }
 });
 
+// Owner-reported (twice): the browser kept running an old app.js after a deploy. The smoke used to open a brand new
+// browser each time and never looked at which build or which cache headers the URL served, so it could not see it.
+test("preview serves THIS build, with headers that stop a browser from reusing an old app.js", async ({ request, browser }) => {
+  expect(base).toMatch(/^https:\/\/[a-z0-9.-]+\.cloudfront\.net\/?$/);
+  expect(expectedBuild, "EXPECTED_BUILD must be the short sha of the deployed commit").toMatch(/^[0-9a-f]{7,40}$/);
+
+  const index = await request.get("/", { headers: { "cache-control": "no-cache" } });
+  expect(index.status(), "GET / status").toBe(200);
+  expect(index.headers()["cache-control"], `GET ${base} cache-control`).toBe("no-cache");
+  expect(index.headers()["etag"], `GET ${base} etag`).toBeTruthy();
+  const html = await index.text();
+  expect(html.match(/<meta name="build" content="([^"]+)">/)?.[1], "build id in the served HTML").toBe(expectedBuild);
+
+  const jsName = html.match(/<script type="module" src="([^"]+)">/)?.[1] ?? "";
+  const cssName = html.match(/<link rel="stylesheet" href="([^"]+)">/)?.[1] ?? "";
+  expect(jsName, "the HTML must reference a content-hashed JS").toMatch(/^app\.[0-9a-f]{10}\.js$/);
+  expect(cssName, "the HTML must reference a content-hashed CSS").toMatch(/^styles\.[0-9a-f]{10}\.css$/);
+  for (const name of [jsName, cssName]) {
+    const res = await request.get(`/${name}`);
+    expect(res.status(), `GET /${name} status`).toBe(200);
+    expect(res.headers()["cache-control"], `GET /${name} cache-control`).toBe("public, max-age=31536000, immutable");
+    if (name === jsName) expect(await res.text(), `GET /${name} must carry this build id`).toContain(expectedBuild);
+  }
+  const data = await request.get("/editais.json");
+  expect(data.headers()["cache-control"], "GET /editais.json cache-control").toMatch(/max-age=(\d{1,3})\b/);
+  for (const shim of ["/app.js", "/styles.css", "/privacidade.html"]) {
+    const res = await request.get(shim);
+    expect(res.headers()["cache-control"], `GET ${shim} cache-control`).toBe("no-cache");
+  }
+
+  // Fresh context, then a second visit in the same context (what a returning visitor does, with the browser cache on).
+  const ctx = await browser.newContext({ locale: "pt-BR" });
+  try {
+    const page = await ctx.newPage();
+    for (const visit of ["first visit", "second visit (browser cache warm)"]) {
+      await page.goto("/");
+      await expect(page.locator("#lista > li.card").first(), visit).toBeVisible();
+      expect(await page.locator("html").getAttribute("data-build"), `${visit}: build id the browser runs`).toBe(expectedBuild);
+      expect(await page.locator('meta[name="build"]').getAttribute("content"), `${visit}: build id in the page`).toBe(expectedBuild);
+      await page.waitForLoadState("networkidle");
+    }
+  } finally {
+    await ctx.close();
+  }
+});
+
 // Screenshots of the deployed preview (folder is gitignored): desktop and iPhone viewport projects.
 test("preview screenshot", async ({ page }, info) => {
   expect(base).toMatch(/^https:\/\/[a-z0-9.-]+\.cloudfront\.net\/?$/);
@@ -108,28 +157,46 @@ test("preview: filters combined with the URL and the five edital fields (with th
 });
 
 // Owner-reported bug: the official-edital link showed twice in every card but the first.
-test("preview: exactly one official-edital link per card, with and without filters", async ({ page }) => {
+// Fresh browser context per path (no cache from an earlier visit). Counts are logged with the URL they come from.
+test("preview: exactly one official-edital link per card, with and without filters", async ({ browser }) => {
   expect(base).toMatch(/^https:\/\/[a-z0-9.-]+\.cloudfront\.net\/?$/);
-  for (const path of ["/", "/?nivel=superior&uf=DF"]) {
-    await page.goto(path);
-    const cards = page.locator("#lista > li.card");
-    await expect(cards.first()).toBeVisible();
-    const seen = await cards.evaluateAll((nodes) =>
-      nodes.map((n) => ({
-        orgao: n.querySelector("h3.orgao")?.textContent ?? "?",
-        n: [...n.querySelectorAll("a")].filter((a) => /edital oficial/i.test(a.textContent ?? "")).length,
-      })),
-    );
-    expect(seen.length, `${path}: cards rendered`).toBeGreaterThan(0);
-    expect(seen.filter((c) => c.n !== 1).map((c) => `${c.orgao}: ${c.n}`), `${path}: links de edital oficial por card (${seen.map((c) => `${c.orgao}=${c.n}`).join(" | ")})`).toEqual([]);
-    for (let i = 0; i < seen.length; i++) {
-      const link = cards.nth(i).getByRole("link", { name: /edital oficial/i });
-      await expect(link, `${path}: card ${i + 1} link`).toHaveCount(1);
-      await expect(link).toHaveAttribute("target", "_blank");
-      await expect(link).toHaveAttribute("rel", "noopener noreferrer");
-      await expect(link).toHaveAccessibleName(/abre em nova aba/);
+  for (const path of ["/", "/?nivel=superior&uf=DF", "/?carreira=saude"]) {
+    const ctx = await browser.newContext({ locale: "pt-BR" });
+    try {
+      const page = await ctx.newPage();
+      const bad: string[] = [];
+      page.on("response", (r) => {
+        if (r.status() >= 400) bad.push(`${r.request().method()} ${r.url()} ${r.status()}`);
+      });
+      await page.goto(path);
+      const cards = page.locator("#lista > li.card");
+      const empty = path !== "/" && (await page.locator("#lista > li.card").count()) === 0;
+      if (!empty) await expect(cards.first()).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      const seen = await cards.evaluateAll((nodes) =>
+        nodes.map((n) => ({
+          orgao: n.querySelector("h3.orgao")?.textContent ?? "?",
+          n: [...n.querySelectorAll("a")].filter((a) => /edital oficial/i.test(a.textContent ?? "")).length,
+        })),
+      );
+      const total = await page.getByRole("link", { name: /Ver edital oficial/ }).count();
+      const old = await page.getByRole("link", { name: /Ver no edital oficial/ }).count();
+      console.log(`${base}${path}: cards=${seen.length} "Ver edital oficial"=${total} "Ver no edital oficial"=${old}`);
+      if (path === "/") expect(seen.length, `${path}: cards rendered`).toBeGreaterThan(0);
+      expect(old, `${path}: links 'Ver no edital oficial' (the duplicated old text)`).toBe(0);
+      expect(total, `${path}: 'Ver edital oficial' links must equal cards`).toBe(seen.length);
+      expect(seen.filter((c) => c.n !== 1).map((c) => `${c.orgao}: ${c.n}`), `${path}: links de edital oficial por card (${seen.map((c) => `${c.orgao}=${c.n}`).join(" | ")})`).toEqual([]);
+      for (let i = 0; i < seen.length; i++) {
+        const link = cards.nth(i).getByRole("link", { name: /edital oficial/i });
+        await expect(link, `${path}: card ${i + 1} link`).toHaveCount(1);
+        await expect(link).toHaveAttribute("target", "_blank");
+        await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+        await expect(link).toHaveAccessibleName(/abre em nova aba/);
+      }
+      expect(bad, `${path}: responses >= 400`).toEqual([]);
+    } finally {
+      await ctx.close();
     }
-    await page.waitForLoadState("networkidle");
   }
 });
 
