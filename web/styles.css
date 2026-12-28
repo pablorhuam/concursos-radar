@@ -365,6 +365,19 @@ h1 {
   margin-top: 16px;
 }
 
+.field-first {
+  margin-top: 16px;
+}
+
+.field.wide {
+  grid-column: 1 / -1;
+}
+
+input[type="search"]::placeholder {
+  color: var(--ink-2);
+  opacity: 1;
+}
+
 .field label {
   display: block;
   margin-bottom: 4px;
@@ -372,7 +385,8 @@ h1 {
   color: var(--ink-2);
 }
 
-select {
+select,
+input[type="search"] {
   width: 100%;
   min-height: 48px;
   padding: 0 12px;
@@ -384,10 +398,71 @@ select {
 }
 
 .filter-actions {
+  position: sticky;
+  bottom: 0;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
   margin-top: 16px;
+  padding: 12px 0;
+  background: var(--surface);
+}
+
+/* Datas e valores of an edital */
+.campos-box {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 2px solid var(--track);
+}
+
+.campos {
+  display: grid;
+  gap: 12px;
+}
+
+.campo {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: 4px 12px;
+}
+
+.campo dt {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.campo dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.campo-v.ausente {
+  color: var(--ink-2);
+}
+
+.linha {
+  display: block;
+}
+
+.tag-nc {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 0 8px;
+  border: 2px solid var(--warn-line);
+  border-radius: 8px;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-weight: 600;
+}
+
+.ia-nota {
+  margin-top: 12px;
+  color: var(--ink-2);
+}
+
+.campos-link {
+  margin-top: 12px;
+  width: 100%;
 }
 
 /* Cards */
@@ -579,5 +654,10 @@ select {
   .selects,
   .filter-actions {
     grid-template-columns: 1fr;
+  }
+
+  .filter-actions {
+    position: static;
+    padding: 0;
   }
 }

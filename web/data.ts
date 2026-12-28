@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CARREIRA_IDS, editalSchema, metaSchema } from "../src/core/schema.js";
+import { editalSchema, metaSchema } from "../src/core/schema.js";
 import { dayKey, daysBetween, isRecent } from "../src/core/recency.js";
 import type { Edital, Meta } from "../src/core/types.js";
 
@@ -71,63 +71,7 @@ export function recentSorted(editais: Edital[], now: Date): Edital[] {
     .sort((a, b) => b.publicadoEm.localeCompare(a.publicadoEm));
 }
 
-export interface Filters {
-  carreiras: string[];
-  uf: string;
-  esfera: string;
-}
-
-export const EMPTY_FILTERS: Filters = { carreiras: [], uf: "", esfera: "" };
-const ESFERAS = ["federal", "estadual", "municipal"];
-
-/** ?carreira=tecnologia-informacao,juridica&uf=SP&esfera=federal. Unknown values are ignored. */
-export function parseQuery(search: string): Filters {
-  const p = new URLSearchParams(search);
-  const known = new Set<string>(CARREIRA_IDS);
-  const carreiras = (p.get("carreira") ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter((s, i, all) => known.has(s) && all.indexOf(s) === i);
-  const uf = (p.get("uf") ?? "").toUpperCase();
-  const esfera = p.get("esfera") ?? "";
-  return {
-    carreiras,
-    uf: /^[A-Z]{2}$/.test(uf) ? uf : "",
-    esfera: ESFERAS.includes(esfera) ? esfera : "",
-  };
-}
-
-export function buildQuery(f: Filters): string {
-  const parts: string[] = [];
-  if (f.carreiras.length) parts.push(`carreira=${f.carreiras.join(",")}`);
-  if (f.uf) parts.push(`uf=${f.uf}`);
-  if (f.esfera) parts.push(`esfera=${f.esfera}`);
-  return parts.length ? `?${parts.join("&")}` : "";
-}
-
-function matchesBase(e: Edital, f: Filters): boolean {
-  return (!f.uf || e.uf === f.uf) && (!f.esfera || e.esfera === f.esfera);
-}
-
-/** OR inside careers; AND with UF and esfera. */
-export function applyFilters(list: Edital[], f: Filters): Edital[] {
-  return list.filter(
-    (e) => matchesBase(e, f) && (f.carreiras.length === 0 || e.carreiras.some((c) => f.carreiras.includes(c))),
-  );
-}
-
-/**
- * Chip counts reflect the UF and esfera filters but not the career selection, so a chip shows how many
- * editais it would add or keep. An edital with several careers counts once in each.
- */
-export function careerCounts(list: Edital[], f: Filters): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const e of list) {
-    if (!matchesBase(e, f)) continue;
-    for (const c of new Set(e.carreiras)) out[c] = (out[c] ?? 0) + 1;
-  }
-  return out;
-}
+export { EMPTY_FILTERS, applyFilters, buildQuery, careerCounts, parseQuery, type Filters } from "./filters.js";
 
 /** Whole days until the last day of inscricoes (0 = last day is today); null when unknown. */
 export function daysLeft(e: Edital, now: Date): number | null {

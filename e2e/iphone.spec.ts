@@ -76,6 +76,41 @@ test.describe("iPhone 13 (Chromium com viewport e user agent de iPhone)", () => 
     await expect(page.locator("#lista > li.card")).toHaveCount(1);
   });
 
+  test("new filter controls (cargo, nível, cidade, órgão, escolaridade) are thumb sized, 16px and inside the sheet", async ({ page, serve }) => {
+    await serve();
+    await page.goto("/?nivel=superior");
+    await expect(page.locator("#lista > li.card").first()).toBeVisible();
+    await openFilters(page);
+    const vp = page.viewportSize()!;
+    for (const sel of ["#cargo", "#cidade", "#orgao", "#escolaridade", '[data-nivel="superior"]', '[data-nivel="fundamental"]', "#limpar", "#fechar"]) {
+      const loc = page.locator(sel);
+      await loc.scrollIntoViewIfNeeded();
+      const box = (await loc.boundingBox())!;
+      expect(box.height, `${sel} height`).toBeGreaterThanOrEqual(44);
+      expect(box.width, `${sel} width`).toBeGreaterThanOrEqual(44);
+      expect(box.x, `${sel} left edge`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `${sel} right edge`).toBeLessThanOrEqual(vp.width);
+      expect(await loc.evaluate((n) => parseFloat(getComputedStyle(n).fontSize)), `${sel} font`).toBeGreaterThanOrEqual(16);
+    }
+    // The sheet scrolls on its own and keeps the page behind from scrolling sideways.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
+  test("the five-field block and its official link are readable and tappable on a phone", async ({ page, serve }) => {
+    await serve();
+    await page.goto("/");
+    const c = page.locator("#lista > li.card").filter({ hasText: "Secretaria de Saude de Sao Paulo" });
+    await expect(c.locator("dt")).toHaveCount(5);
+    const link = c.getByRole("link", { name: /Ver no edital oficial/ });
+    const box = (await link.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    for (const dd of await c.locator("dd").all()) {
+      const b = (await dd.boundingBox())!;
+      expect(b.x + b.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
   test("no horizontal scroll at 390px wide", async ({ page, serve }) => {
     await serve();
     await page.goto("/");

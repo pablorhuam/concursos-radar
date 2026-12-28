@@ -27,6 +27,8 @@ interface Spec {
   ate?: number;
   vagas?: number;
   carreiras: CarreiraId[];
+  /** Legacy cargo.escolaridade per carreira (same order). Default "Superior". */
+  escolaridade?: string[];
   /** Extraction state the page must handle. Absent = published before extraction existed (old format). */
   extra?: "completo" | "parcial" | "nao_confirmado" | "nao_extraido";
 }
@@ -74,8 +76,8 @@ const SPECS: Spec[] = [
   { key: "ti-df", orgao: "Agencia Federal de Tecnologia", esfera: "federal", uf: "DF", titulo: "Concurso 01/2025 para analistas", banca: "Cebraspe", pub: -1, pubIso: true, ate: 20, vagas: 40, carreiras: ["tecnologia-informacao", "administrativa"], extra: "completo" },
   { key: "jur-df", orgao: "Tribunal Regional Exemplo", esfera: "federal", uf: "DF", titulo: "Concurso 02/2025 para analistas judiciarios", banca: "FGV", pub: -3, ate: 10, vagas: 25, carreiras: ["juridica"], extra: "parcial" },
   { key: "saude-sp", orgao: "Secretaria de Saude de Sao Paulo", esfera: "estadual", uf: "SP", titulo: "Processo seletivo 03/2025", pub: -10, ate: 2, vagas: 120, carreiras: ["saude"], extra: "nao_confirmado" },
-  { key: "pol-mg", orgao: "Policia Civil de Minas Gerais", esfera: "estadual", uf: "MG", titulo: "Concurso 04/2025 delegado e escrivao", banca: "FUMARC", pub: -20, ate: 0, vagas: 1, carreiras: ["juridica", "policial-seguranca"], extra: "nao_extraido" },
-  { key: "ti-sp", orgao: "Prodesp Exemplo", esfera: "estadual", uf: "SP", titulo: "Concurso 05/2025 desenvolvedores", pub: -5, carreiras: ["tecnologia-informacao"] },
+  { key: "pol-mg", orgao: "Policia Civil de Minas Gerais", esfera: "estadual", uf: "MG", titulo: "Concurso 04/2025 delegado e escrivao", banca: "FUMARC", pub: -20, ate: 0, vagas: 1, carreiras: ["juridica", "policial-seguranca"], escolaridade: ["Superior", "Ensino médio"], extra: "nao_extraido" },
+  { key: "ti-sp", orgao: "Prodesp Exemplo", esfera: "estadual", uf: "SP", titulo: "Concurso 05/2025 desenvolvedores", pub: -5, carreiras: ["tecnologia-informacao"], escolaridade: ["Nível técnico"] },
   { key: "edu-rj", orgao: "Prefeitura de Niteroi", esfera: "municipal", uf: "RJ", municipio: "Niteroi", titulo: "Concurso 08/2025 professores", banca: "Instituto AOCP", pub: -2, ate: 15, vagas: 300, carreiras: ["educacao-magisterio"], extra: "completo" },
   // Not recent: published 40 days ago. The client must hide it even though it is in the file.
   { key: "velho", orgao: "Orgao Antigo", esfera: "federal", uf: "AC", titulo: "Concurso antigo 06/2025", pub: -40, ate: 5, carreiras: ["outras"] },
@@ -101,7 +103,7 @@ export function makeEditais(now: Date): Edital[] {
       publicadoEm: s.pubIso ? new Date(now.getTime() + s.pub * DAY).toISOString() : day(now, s.pub),
       ...(s.ate !== undefined ? { inscricoesAte: day(now, s.ate) } : {}),
       ...(s.vagas !== undefined ? { vagas: s.vagas } : {}),
-      cargos: s.carreiras.map((c) => ({ nome: `Cargo ${c}`, carreiraId: c, escolaridade: "Superior" })),
+      cargos: s.carreiras.map((c, i) => ({ nome: `Cargo ${c}`, carreiraId: c, escolaridade: s.escolaridade?.[i] ?? "Superior" })),
       carreiras: s.carreiras,
       status: "aberto",
       classificadoPor: "regra",

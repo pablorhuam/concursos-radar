@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { editalSchema, extracaoSchema } from "../../src/core/schema.js";
 import { buildSampleData } from "../../scripts/build-sample-data.js";
-import { LoadError, applyFilters, buildQuery, careerCounts, loadData, parseEditaisFile, parseQuery, recentSorted } from "../../web/data.js";
+import { EMPTY_FILTERS, LoadError, applyFilters, buildQuery, careerCounts, loadData, parseEditaisFile, parseQuery, recentSorted } from "../../web/data.js";
 
 /** Contract: the client must read exactly what the pipeline publishes (JSON round trip of real output). */
 const now = new Date("2025-06-10T15:00:00Z");
@@ -50,10 +50,10 @@ describe("web data contract", () => {
     const recent = recentSorted(parseEditaisFile(published).editais, now);
     expect(recent.length).toBe(editais.length);
     const f = parseQuery("?carreira=saude,juridica,nope&uf=sp&esfera=x");
-    expect(f).toEqual({ carreiras: ["saude", "juridica"], uf: "SP", esfera: "" });
+    expect(f).toEqual({ ...EMPTY_FILTERS, carreiras: ["saude", "juridica"], uf: "SP" });
     expect(buildQuery(f)).toBe("?carreira=saude,juridica&uf=SP");
-    expect(applyFilters(recent, { carreiras: ["saude"], uf: "", esfera: "" }).length).toBeGreaterThan(0);
-    expect(careerCounts(recent, { carreiras: [], uf: "ZZ", esfera: "" })).toEqual({});
+    expect(applyFilters(recent, { ...EMPTY_FILTERS, carreiras: ["saude"] }).length).toBeGreaterThan(0);
+    expect(careerCounts(recent, { ...EMPTY_FILTERS, uf: "ZZ" })).toEqual({});
   });
 });
 
@@ -82,7 +82,7 @@ describe("contract: data published before extraction existed", () => {
   it("old items are recent-sorted and filterable like before", () => {
     const list = recentSorted(parseEditaisFile(current).editais, new Date("2025-06-15T15:00:00Z"));
     expect(list.length).toBe(current.editais.length);
-    expect(applyFilters(list, { carreiras: [], uf: "DF", esfera: "" }).length).toBeGreaterThan(0);
+    expect(applyFilters(list, { ...EMPTY_FILTERS, uf: "DF" }).length).toBeGreaterThan(0);
   });
 
   it("RED/GREEN: the same fixture fails a schema where extracao is required, so the check detects that regression", () => {
