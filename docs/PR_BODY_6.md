@@ -61,6 +61,18 @@ Não corrigidos, com justificativa:
 - Item 6 (link `nao_confirmado` para fonte fora da allowlist): o dono exigiu mostrar valores `nao_confirmado` com o link da fonte. O link mostra só o host, é só https e usa `rel="noopener noreferrer"`; o card sempre pede conferência.
 - C5 parcial (teto de 20 arquivos na ingestão): cada edital tem no máximo 3 tentativas e a seleção entrega no máximo 5 por execução, então o teto de 20 não é alcançável pelo fluxo normal; ele só protege contra lixo no bucket.
 
+## Endurecimento após a revisão 2 (itens 1 a 6)
+
+Cada item com teste vermelho antes e verde depois (`test/unit/search-hardening-v2.test.ts`, linhas Z21 a Z26 em `docs/ACCEPTANCE.md`; evidência em `.agents/tasks/task-busca-campos-faltantes/red-green.md`):
+1. `htmlToText` corta o HTML em 2 milhões de caracteres e remove script, style e comentários em passada linear (antes 7,7 s com 640 KB de `<script>` sem fechar; agora abaixo de 1 s).
+2. Dinheiro só confirma com `R$` ou `reais` ao lado do número ("Lei 70 de 2020" e "3.000 candidatos" não confirmam mais).
+3. Identidade da página: órgão em palavras inteiras (SES não casa em "sessões") e, havendo número de edital, o número com ano (09/2026 não casa 01/2026); senão `nao_confirmado`.
+4. `robots.txt` é lido em fluxo com teto de 500 KB.
+5. Caminho de sucesso do `pinnedFetch` testado por transporte injetável contra servidor local (200, cabeçalhos, redirecionamento revalidado, teto de 15 MB). Não testado: TLS real com certificado autoassinado (sem `openssl` no ambiente, sem chave no repositório).
+6. Datas `dd.mm.yyyy` e "7 e 8 de junho de 2026" passam a confirmar (trivial). Ano de dois dígitos segue `nao_confirmado`, por escolha.
+
+Verificação local: lint, typecheck, `npm test` (45 arquivos, 761 passaram, 1 ignorado), `npm run test:e2e` (169 passaram, 2 ignorados), synth, `check:iac-rules` (3 templates), `scan:secrets` (176 arquivos limpos). CI no GitHub e preview: dependem do push do orquestrador.
+
 ## Não testado
 
 - Execução real do `kiro-cli` com `web_search` e downloads reais da web: só depois do merge na `main` (a role de coleta só confia na `main`) e com `KIRO_API_KEY`.

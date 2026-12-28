@@ -108,9 +108,10 @@ describe("issue 3: the page must be about this concurso to confirm", () => {
   it("orgao in the page text (normalized) confirms", () => {
     expect(validate(dados, `PREFEITURA, ${ORGAO.toUpperCase()}! ${trecho}`).extracao.taxaInscricao!.status).toBe("confirmado");
   });
-  it("numeroEdital in the page confirms", () => {
-    const r = validate(dados, `Edital 01/2025. ${trecho}`, { orgao: "Outro Orgao", numeroEdital: "01/2025" });
+  it("orgao and numeroEdital both in the page confirm (v2: the number alone no longer does)", () => {
+    const r = validate(dados, `${ORGAO} Edital 01/2025. ${trecho}`, { orgao: ORGAO, numeroEdital: "01/2025" });
     expect(r.extracao.taxaInscricao!.status).toBe("confirmado");
+    expect(validate(dados, `Edital 01/2025. ${trecho}`, { orgao: "Outro Orgao", numeroEdital: "01/2025" }).extracao.taxaInscricao!.status).toBe("nao_confirmado");
   });
   it("neither orgao nor numero in the page: nao_confirmado capped at 0.84", () => {
     const c = validate(dados, `Pagina sobre outro assunto. ${trecho}`).extracao.taxaInscricao!;

@@ -175,9 +175,9 @@ export function guardedLookup(lookupImpl = (h) => lookup(h, { all: true })) {
  * fetch-like GET over node:https whose connection goes through guardedLookup. Never follows redirects (the caller
  * re-checks every hop), so it returns the 3xx response as is. Used for the web search sources.
  */
-export function pinnedFetch(url, init = {}, { lookupImpl } = {}) {
+export function pinnedFetch(url, init = {}, { lookupImpl, requestImpl = httpsRequest } = {}) {
   return new Promise((resolve, reject) => {
-    const req = httpsRequest(url, { method: "GET", headers: init.headers, signal: init.signal, lookup: guardedLookup(lookupImpl) }, (res) => {
+    const req = requestImpl(typeof url === "string" ? new URL(url) : url, { method: "GET", headers: init.headers, signal: init.signal, lookup: guardedLookup(lookupImpl) }, (res) => {
       const headers = new Headers();
       for (const [k, v] of Object.entries(res.headers)) for (const item of Array.isArray(v) ? v : [v]) if (item !== undefined) headers.append(k, item);
       const status = res.statusCode ?? 0;
@@ -287,7 +287,7 @@ async function robotsOk(url, cache, fetchImpl) {
     let verdict;
     try {
       const res = await timedFetch(`${origin}/robots.txt`, fetchImpl);
-      if (res.status >= 200 && res.status < 300) verdict = { text: (await res.text()).slice(0, 500_000) };
+      if (res.status >= 200 && res.status < 300) verdict = { text: await readTextCapped(res, ROBOTS_MAX_BYTES) };
       else if (res.status >= 400 && res.status < 500) verdict = { text: "" }; // no robots.txt: no restrictions
       else verdict = { unavailable: true }; // 5xx and redirects: assume disallowed
     } catch {
@@ -298,6 +298,24 @@ async function robotsOk(url, cache, fetchImpl) {
   const v = cache.get(origin);
   if (v.unavailable) return { ok: false, reason: "robots_indisponivel" };
   return robotsAllows(v.text, u.pathname + u.search) ? { ok: true } : { ok: false, reason: "robots" };
+}
+
+const ROBOTS_MAX_BYTES = 500_000;
+
+/** Reads at most `max` bytes of the body as text and cancels the stream, so a hostile robots.txt cannot fill memory. */
+async function readTextCapped(res, max) {
+  const reader = res.body?.getReader();
+  if (!reader) return "";
+  const chunks = [];
+  let total = 0;
+  while (total < max) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.length;
+  }
+  if (total >= max) await reader.cancel();
+  return Buffer.concat(chunks).subarray(0, max).toString("utf8");
 }
 
 async function readCapped(res) {
@@ -320,13 +338,31 @@ async function readCapped(res) {
   return Buffer.concat(chunks);
 }
 
-/** Small tag stripper: scripts, styles and comments go, entities for the common cases are decoded. */
+export const MAX_HTML_CHARS = 2_000_000;
+
+/** Removes `<!--` to `-->` and `<name ...>` to `</name>` blocks in one linear pass. An unclosed block runs to the end, like a browser. */
+function stripBlocks(html) {
+  const lower = html.toLowerCase();
+  const open = /<!--|<(script|style|noscript|svg)\b/g;
+  let out = "";
+  let pos = 0;
+  for (let m = open.exec(lower); m !== null; m = open.exec(lower)) {
+    out += `${html.slice(pos, m.index)} `;
+    const closer = m[1] ? `</${m[1]}` : "-->";
+    const at = lower.indexOf(closer, m.index + m[0].length);
+    if (at === -1) return out;
+    const end = m[1] ? lower.indexOf(">", at) : at + 2;
+    pos = end === -1 ? lower.length : end + 1;
+    open.lastIndex = pos;
+  }
+  return out + html.slice(pos);
+}
+
+/** Small tag stripper: scripts, styles and comments go, entities for the common cases are decoded. Linear, input capped. */
 export function htmlToText(html) {
-  return html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, " ")
+  return stripBlocks(html.slice(0, MAX_HTML_CHARS))
     .replace(/<\/(p|div|li|tr|h[1-6]|br|table)>|<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[^<>]*>/g, " ")
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")

@@ -76,10 +76,10 @@ function dateInQuote(iso: string, quote: string): boolean {
   const day = String(Number(d));
   const month = Number(mo);
   if (quote.includes(`${y}-${mo}-${d}`)) return true;
-  const slash = new RegExp(`(?<!\\d)0?${day}/0?${month}/${y}(?!\\d)`);
+  const slash = new RegExp(`(?<!\\d)0?${day}[/.]0?${month}[/.]${y}(?!\\d)`);
   if (slash.test(quote)) return true;
   const name = MONTHS[month - 1];
-  const written = new RegExp(`(?<!\\d)0?${day}\\s*(?:o|º|°)?\\s+de\\s+${name}\\s+de\\s+${y}(?!\\d)`);
+  const written = new RegExp(`(?<!\\d)0?${day}\\s*(?:o|º|°)?(?:\\s*(?:,|e|a|ao)\\s*\\d{1,2}\\s*(?:o|º|°)?)*\\s+de\\s+${name}\\s+de\\s+${y}(?!\\d)`);
   return written.test(normalizeAccents(quote));
 }
 
@@ -87,7 +87,10 @@ function normalizeAccents(s: string): string {
   return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ");
 }
 
-/** True when the amount appears in the quote by its digits with pt-BR separators (1.234,50 or 1234,50; 70 or 70,00). */
+/**
+ * True when the amount appears in the quote by its digits with pt-BR separators (1.234,50 or 1234,50; 70 or 70,00)
+ * AND next to a currency word: "R$" right before it (or before the first amount of a "a"/"e"/"ate" range) or "reais" right after.
+ */
 function moneyInQuote(n: number, quote: string): boolean {
   const cents = Math.round(n * 100);
   const int = Math.floor(cents / 100);
@@ -99,8 +102,11 @@ function moneyInQuote(n: number, quote: string): boolean {
     forms.add(plain);
     forms.add(grouped);
   }
+  const amount = "\\d{1,3}(?:\\.\\d{3})*(?:,\\d{2})?|\\d+(?:,\\d{2})?";
+  const anchoredBefore = `R\\$\\s*(?:(?:${amount})\\s*(?:a|e|ate|até|-|–)\\s*)?`;
   for (const f of forms) {
-    const re = new RegExp(`(?<![\\d.,])${f.replace(/\./g, "\\.")}(?![\\d]|[.,]\\d)`);
+    const num = f.replace(/\./g, "\\.");
+    const re = new RegExp(`(?:${anchoredBefore}(?<![\\d.,])${num}(?![\\d]|[.,]\\d))|(?<![\\d.,])${num}(?![\\d]|[.,]\\d)\\s*reais?\\b`, "i");
     if (re.test(quote)) return true;
   }
   return false;
@@ -117,14 +123,25 @@ export function valueInQuote(field: SearchField, valor: unknown, quote: string):
   return nums.every((n) => typeof n === "number" && moneyInQuote(n, q));
 }
 
-/** The page text names this edital: its orgao (normalized comparison) or its number (with the year). */
+/** True when the normalized words of `needle` appear as whole words, in order, in the normalized page. */
+function hasWords(page: string, needle: string): boolean {
+  return needle !== "" && ` ${page} `.includes(` ${needle} `);
+}
+
+/**
+ * The page text names this edital: its orgao as whole words (at least 3 characters, so "SES" never matches inside
+ * "sessões") AND, when the edital has a number, that number with its year (09/2026 is not 01/2026). Without a number
+ * to compare, the orgao alone decides.
+ */
 function pageMentionsEdital(text: string, opts: SearchValidateOptions): boolean {
   const page = normalizeText(text);
-  if (opts.orgao && normalizeText(opts.orgao).length >= 3 && page.includes(normalizeText(opts.orgao))) return true;
+  const orgao = opts.orgao ? normalizeText(opts.orgao) : "";
+  if (orgao.length < 3 || !hasWords(page, orgao)) return false;
   const numero = opts.numeroEdital ? normalizeText(opts.numeroEdital) : "";
-  if (numero.length >= 4 && page.includes(numero)) return true;
-  if (numero && opts.anoEdital && page.includes(normalizeText(`${opts.numeroEdital}/${opts.anoEdital}`))) return true;
-  return false;
+  if (numero === "") return true;
+  const hasYear = /(?:^| )(?:19|20)\d{2}$/.test(numero);
+  const full = hasYear ? numero : opts.anoEdital ? `${numero} ${opts.anoEdital}` : "";
+  return full !== "" && hasWords(page, full);
 }
 
 export function validateSearch(raw: unknown, opts: SearchValidateOptions): SearchResult {
