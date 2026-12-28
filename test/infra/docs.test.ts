@@ -192,8 +192,9 @@ describe("documentation", () => {
       expect(cell(r, 3), r).not.toBe("");
       expect(cell(r, 4), r).not.toBe("");
     }
-    // Nothing was published by this session and the preview belongs to the next feature: never "passou".
-    for (const q of ["CI verde citado", "preview atualizado e testado", "coleta real com busca"]) {
+    // CI and the real collection were not run by this session: never "passou". The preview row is parcial with evidence.
+    expect(rows.find((r) => cell(r, 2) === '"preview atualizado e testado"'), "preview").toMatch(/\| parcial \|.*f18bfbf.*12 passaram/);
+    for (const q of ["CI verde citado", "coleta real com busca"]) {
       expect(rows.find((r) => cell(r, 2) === `"${q}"`), q).toMatch(/\| não testado \|/);
     }
   });
