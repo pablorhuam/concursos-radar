@@ -17,6 +17,9 @@ const FAKE_PHONE = "+15555550100";
 const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
 async function axeClean(page: Page, label: string): Promise<void> {
+  // Color transitions (e.g. the submit button going from disabled to enabled) pass through blends that axe would measure as low contrast.
+  // Audit only the settled state, which is what a reader sees after 120ms.
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
   const results = await new AxeBuilder({ page }).withTags(WCAG).analyze();
   const bad = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
   expect(bad.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`), `axe serious/critical on ${label}`).toEqual([]);
