@@ -102,7 +102,7 @@ Decisão "a agenda da coleta headless fica no GitHub" (`DESIGN.md`): o próprio 
 
 Limitações da rota agendada, e o que fazer:
 
-- O GitHub só dispara `schedule` a partir da branch padrão (`main`) e pode atrasar a execução em horários de pico. Mitigação: o alarme `NoSuccessIn13h` continua medindo a publicação.
+- O GitHub só dispara `schedule` a partir da branch padrão (`main`) e pode atrasar a execução em horários de pico. O alarme `NoSuccessIn13h` e o aviso de dado velho seguem a publicação das fontes determinísticas e não percebem a coleta headless parada. O sinal dessa falha é a fonte `headless` com status `erro` e a mensagem "sem coleta headless há mais de 13 horas" em `meta.json` (`sources`), visível na página. A Lambda grava esse status quando o último relato do ingest (`reportedAt`) tem mais de 13 horas. Nenhum alarme novo foi criado (alarmes além dos 10 gratuitos cobram).
 - Em repositório público, o GitHub desativa workflows agendados depois de 60 dias sem atividade no repositório. Mitigação: a aba Actions mostra o aviso; reative com "Enable workflow" ou faça qualquer commit; a execução manual (abaixo) funciona sempre. Conferir a última execução agendada de "Collect with Kiro headless" faz parte da rotina de saúde.
 - Sem `KIRO_API_KEY`, `AWS_COLLECT_ROLE_ARN`, `COLLECT_BUCKET` ou `COLLECT_FUNCTION`, a execução agendada termina verde com o aviso "headless skipped" e não toca nos dados.
 - A rota por token (`headlessDispatch`) continua disponível e não deve ser ligada junto com a agenda, para não duplicar o custo do Kiro; a concorrência do workflow serializa os dois caso isso aconteça.
