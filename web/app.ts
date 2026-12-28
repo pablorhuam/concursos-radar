@@ -405,8 +405,10 @@ document.addEventListener("keydown", (ev) => {
 // ---------- subscription screens (hash routes, same page) ----------
 
 const subRoot = byId("assinatura");
+/** Test-only override of the API timeout (E2E sets it before load); anything but a sane number keeps the default. */
+const timeoutOverride = (window as unknown as { __CR_API_TIMEOUT_MS?: unknown }).__CR_API_TIMEOUT_MS;
 const views = createSubscriptionViews(subRoot, {
-  api: createApi((input, init) => fetch(input, init)),
+  api: createApi((input, init) => fetch(input, init), typeof timeoutOverride === "number" && timeoutOverride >= 100 && timeoutOverride <= 60_000 ? { timeoutMs: timeoutOverride } : {}),
   getFilters: () => state.filters,
   carreiras: carreirasFile.carreiras,
 });

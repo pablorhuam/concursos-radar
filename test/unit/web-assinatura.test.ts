@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_FILTERS } from "../../src/core/filters.js";
 import { CONSENT_TEXT_VERSION } from "../../src/core/subscription.js";
-import { CONSENT_TEXT, checkContact, createApi, hashWithoutToken, mensagemErro, parseRoute, resumoFiltros, semFiltros, type FetchFn } from "../../web/assinatura.js";
+import { CONSENT_TEXT, checkContact, API_TIMEOUT_MS, createApi, hashWithoutToken, mensagemErro, parseRoute, resumoFiltros, semFiltros, type FetchFn } from "../../web/assinatura.js";
 
 const TOKEN = "abcdefghijklmnopqrstuvwxyz0123456789_-AB";
 const reply = (status: number, body: unknown, raw = false): FetchFn => async () => new Response(raw ? String(body) : JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -92,5 +92,51 @@ describe("API client error semantics", () => {
       expect(m.titulo.length).toBeGreaterThan(3);
       expect(m.texto).not.toMatch(/@|\+\d{6}/);
     }
+  });
+});
+
+describe("request timeout (a hung API must end in a visible failure, never in endless loading)", () => {
+  afterEach(() => vi.useRealTimers());
+  /** fetch that never answers, but honours the abort signal like the real one. */
+  const hanging = (): FetchFn => (_url, init) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    });
+
+  it("documents a default of 10 s", () => {
+    expect(API_TIMEOUT_MS).toBe(10_000);
+  });
+  it("a fetch that never resolves becomes {kind:'tempo'} after the timeout, for GET and POST", async () => {
+    vi.useFakeTimers();
+    const api = createApi(hanging(), { timeoutMs: 5_000 });
+    let got: unknown = "pending";
+    void api.status().then((r) => (got = r));
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(got).toBe("pending");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(got).toEqual({ kind: "tempo" });
+    let post: unknown = "pending";
+    void api.confirm(TOKEN).then((r) => (post = r));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(post).toEqual({ kind: "tempo" });
+  });
+  it("a fetch that never resolves and ignores the signal still ends at the timeout", async () => {
+    vi.useFakeTimers();
+    let got: unknown = "pending";
+    void createApi(() => new Promise<Response>(() => undefined), { timeoutMs: 1_000 }).status().then((r) => (got = r));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(got).toEqual({ kind: "tempo" });
+  });
+  it("a fast answer is not affected and the timer is cleared", async () => {
+    vi.useFakeTimers();
+    const r = await createApi(reply(200, { ok: true, sandbox: true, sendingEnabled: false, consentTextVersion: "2026-01" }), { timeoutMs: 1_000 }).status();
+    expect(r.kind).toBe("ok");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("the timeout message is its own, in Portuguese, and offers retry", () => {
+    const m = mensagemErro("tempo");
+    expect(m.titulo).toBe("Demorou demais");
+    expect(m.texto).toMatch(/tente de novo/i);
+    expect(m.retry).toBe(true);
   });
 });

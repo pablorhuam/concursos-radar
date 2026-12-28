@@ -120,15 +120,40 @@ export type ApiResult<T> =
   /** 5xx, or a 2xx/4xx whose body is not the contract. */
   | { kind: "servidor" }
   /** fetch itself failed: offline, DNS, blocked. */
-  | { kind: "rede" };
+  | { kind: "rede" }
+  /** No answer within the timeout (API_TIMEOUT_MS): cold start, deploy in progress, bad mobile network. */
+  | { kind: "tempo" };
 
 export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 
-async function call<T>(f: FetchFn, method: "GET" | "POST", path: string, schema: z.ZodType<T>, body?: unknown): Promise<ApiResult<T>> {
+/**
+ * Longest wait for one API answer. Without it a hung request leaves the screen on "Carregando" forever.
+ * 10 s covers a Lambda cold start with margin and is still short enough to offer "Tentar novamente" on a bad mobile network.
+ */
+export const API_TIMEOUT_MS = 10_000;
+
+async function call<T>(f: FetchFn, timeoutMs: number, method: "GET" | "POST", path: string, schema: z.ZodType<T>, body?: unknown): Promise<ApiResult<T>> {
+  const ctl = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<"tempo">((resolve) => {
+    timer = setTimeout(() => {
+      resolve("tempo");
+      ctl.abort();
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([timedOut.then((): ApiResult<T> => ({ kind: "tempo" })), exchange(f, ctl.signal, method, path, schema, body)]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function exchange<T>(f: FetchFn, signal: AbortSignal, method: "GET" | "POST", path: string, schema: z.ZodType<T>, body?: unknown): Promise<ApiResult<T>> {
   let res: Response;
   try {
     res = await f(path, {
       method,
+      signal,
       cache: "no-store",
       credentials: "omit",
       referrerPolicy: "no-referrer",
@@ -172,15 +197,16 @@ export interface ManageChange {
   resendConfirmation?: true;
 }
 
-export function createApi(f: FetchFn) {
+export function createApi(f: FetchFn, opts: { timeoutMs?: number } = {}) {
+  const t = opts.timeoutMs ?? API_TIMEOUT_MS;
   return {
-    status: () => call(f, "GET", "/api/status", statusResponseSchema),
-    subscribe: (i: SubscribeInput) => call(f, "POST", "/api/subscribe", subscribeResponseSchema, { ...i, consent: true }),
-    confirm: (token: string) => call(f, "POST", "/api/confirm", confirmResponseSchema, { token }),
-    manage: (token: string) => call(f, "GET", `/api/manage?token=${encodeURIComponent(token)}`, manageResponseSchema),
-    update: (token: string, change: ManageChange) => call(f, "POST", "/api/manage", manageResponseSchema, { token, ...change }),
-    unsubscribe: (token: string) => call(f, "POST", "/api/unsubscribe", unsubscribeResponseSchema, { token }),
-    outbox: (manageToken: string) => call(f, "GET", `/api/sandbox/outbox?manageToken=${encodeURIComponent(manageToken)}`, outboxResponseSchema),
+    status: () => call(f, t, "GET", "/api/status", statusResponseSchema),
+    subscribe: (i: SubscribeInput) => call(f, t, "POST", "/api/subscribe", subscribeResponseSchema, { ...i, consent: true }),
+    confirm: (token: string) => call(f, t, "POST", "/api/confirm", confirmResponseSchema, { token }),
+    manage: (token: string) => call(f, t, "GET", `/api/manage?token=${encodeURIComponent(token)}`, manageResponseSchema),
+    update: (token: string, change: ManageChange) => call(f, t, "POST", "/api/manage", manageResponseSchema, { token, ...change }),
+    unsubscribe: (token: string) => call(f, t, "POST", "/api/unsubscribe", unsubscribeResponseSchema, { token }),
+    outbox: (manageToken: string) => call(f, t, "GET", `/api/sandbox/outbox?manageToken=${encodeURIComponent(manageToken)}`, outboxResponseSchema),
   };
 }
 
@@ -193,6 +219,8 @@ export function mensagemErro(kind: Exclude<ApiResult<unknown>["kind"], "ok">): {
       return { titulo: "Muitas tentativas", texto: "Tente de novo em cerca de 1 hora.", retry: false };
     case "rede":
       return { titulo: "Sem conexão", texto: "Verifique a internet e tente de novo. Nada foi enviado.", retry: true };
+    case "tempo":
+      return { titulo: "Demorou demais", texto: "O servidor não respondeu a tempo. Tente de novo. Nada foi enviado.", retry: true };
     case "fechado":
     case "indisponivel":
       return { titulo: "Cadastro indisponível", texto: "O cadastro não está disponível agora. Nenhum dado foi guardado.", retry: false };

@@ -318,6 +318,47 @@ test.describe("assinatura: fluxo completo no navegador", () => {
     await expect(heading(page)).toHaveText("Falta confirmar: enviamos um link");
   });
 
+  test("API pendurada: #/assinar não fica em Carregando, mostra erro com Tentar novamente e o retry abre o formulário", async ({ page, serve, rec, world }) => {
+    await world("sandbox");
+    await serve();
+    // The app reads this test-only override of the 10 s production timeout.
+    await page.addInitScript(() => ((window as unknown as { __CR_API_TIMEOUT_MS?: number }).__CR_API_TIMEOUT_MS = 800));
+    let hang = true;
+    await page.route("**/api/status", (route) => (hang ? new Promise<void>(() => undefined) : route.continue()));
+    await page.goto("/#/assinar");
+    await expect(page.getByRole("status").filter({ hasText: "Carregando" })).toBeVisible();
+    const alert = page.getByRole("alert").filter({ hasText: "Demorou demais" });
+    await expect(alert).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole("status").filter({ hasText: "Carregando" })).toHaveCount(0);
+    await axeClean(page, "assinar: API pendurada");
+    expectProblems(rec, /GET \S+\/api\/status/);
+    hang = false;
+    await alert.getByRole("button", { name: "Tentar novamente" }).click();
+    await expect(heading(page)).toHaveText("Receber concursos por e-mail ou WhatsApp");
+    await expect(page.locator("#sub-form")).toBeVisible();
+  });
+
+  for (const tela of ["gerenciar", "cancelar"] as const) {
+    test(`API pendurada: #/assinatura/${tela} mostra erro com Tentar novamente em vez de Carregando`, async ({ page, serve, rec, world }) => {
+      await world("sandbox");
+      await serve();
+      await page.addInitScript(() => ((window as unknown as { __CR_API_TIMEOUT_MS?: number }).__CR_API_TIMEOUT_MS = 800));
+      let hang = true;
+      await page.route("**/api/manage**", (route) => (hang ? new Promise<void>(() => undefined) : route.continue()));
+      await page.goto(`/#/assinatura/${tela}/${"A".repeat(40)}`);
+      const alert = page.getByRole("alert").filter({ hasText: "Demorou demais" });
+      await expect(alert).toBeVisible({ timeout: 5_000 });
+      await expect(page.getByRole("status").filter({ hasText: "Carregando" })).toHaveCount(0);
+      expectProblems(rec, /GET \S+\/api\/manage/);
+      hang = false;
+      rec.allow(/\/api\/manage/, 400);
+      await alert.getByRole("button", { name: "Tentar novamente" }).click();
+      // The server answers the made-up token with "invalid link": the request was redone and the screen left the timeout state.
+      await expect(page.getByRole("alert").filter({ hasText: "Demorou demais" })).toHaveCount(0);
+      await expect(page.getByRole("status").filter({ hasText: "Carregando" })).toHaveCount(0);
+    });
+  }
+
   test("fora do modo de teste nenhum elemento de sandbox aparece e a resposta não traz tokens", async ({ page, serve, rec, world }) => {
     await world("live");
     await serve();

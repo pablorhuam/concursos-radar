@@ -631,10 +631,13 @@ export function createSubscriptionViews(root: HTMLElement, deps: ViewDeps) {
     }
     const btn = el("button", { type: "button", class: "btn btn-primary", id: "cancelar-agora" }, "Cancelar assinatura");
     const errBox = el("div", { role: "status" });
+    // The status check timed out: say so with a retry, and still let the person cancel (cancelling does not depend on it).
+    const timeout = peek.kind === "tempo" ? failure("tempo", () => void cancelView(gen)) : "";
     btn.addEventListener("click", () => void doCancel(g, token, errBox, btn));
     mount(
       h2("Cancelar assinatura"),
       notice,
+      timeout,
       el("p", { class: "lead" }, "Com um toque você deixa de receber os concursos e o contato é apagado."),
       el("div", { class: "form-actions two" }, btn, linkBtn("#", "Manter assinatura")),
       errBox,
