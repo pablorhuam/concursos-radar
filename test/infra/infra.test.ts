@@ -11,7 +11,8 @@ describe.each(["preview", "prod"] as const)("site stack (%s)", (stage) => {
   const t = siteTemplate(stage);
 
   it("schedules the pipeline with rate(6 hours), enabled, with a dead-letter queue and a retry policy", () => {
-    t.resourceCountIs("AWS::Scheduler::Schedule", 1);
+    // Two schedules: the pipeline (this test) and the subscriptions digest (own tests below).
+    t.resourceCountIs("AWS::Scheduler::Schedule", 2);
     t.hasResourceProperties("AWS::Scheduler::Schedule", {
       ScheduleExpression: "rate(6 hours)",
       State: "ENABLED",
@@ -31,7 +32,8 @@ describe.each(["preview", "prod"] as const)("site stack (%s)", (stage) => {
       Runtime: "nodejs22.x",
       MemorySize: 256,
     });
-    t.resourceCountIs("AWS::Lambda::EventInvokeConfig", 1);
+    // One for the pipeline, one for the digest (both fail into the same alarmed SQS queue).
+    t.resourceCountIs("AWS::Lambda::EventInvokeConfig", 2);
     t.hasResourceProperties("AWS::Lambda::EventInvokeConfig", { DestinationConfig: { OnFailure: { Destination: Match.anyValue() } } });
   });
 
@@ -115,10 +117,11 @@ describe.each(["preview", "prod"] as const)("site stack (%s)", (stage) => {
     expect(Object.keys(fns[0]?.Properties.Environment.Variables)).not.toContain("DOU_URL_TEMPLATE");
   });
 
-  it("creates no budget, no e-mail subscription and no SSM parameter without ALERT_EMAIL", () => {
+  it("creates no budget and no e-mail subscription without ALERT_EMAIL; the only SSM parameter is the public site URL (no secret value in IaC)", () => {
     t.resourceCountIs("AWS::Budgets::Budget", 0);
     t.resourceCountIs("AWS::SNS::Subscription", 0);
-    t.resourceCountIs("AWS::SSM::Parameter", 0);
+    t.resourceCountIs("AWS::SSM::Parameter", 1);
+    t.hasResourceProperties("AWS::SSM::Parameter", { Name: `/concursos-radar/${stage}/site-url`, Type: "String" });
   });
 });
 
@@ -136,7 +139,7 @@ describe("stage differences and options", () => {
     expect(env(prod, "prod")["HEADLESS_TOKEN_PARAM"]).toBe("/concursos-radar/prod/github-dispatch-token");
 
     const ssmStatements = (t: ReturnType<typeof siteTemplate>) =>
-      Object.values(t.findResources("AWS::IAM::Policy")).flatMap((p) => p.Properties.PolicyDocument.Statement as { Action: string | string[]; Resource: unknown }[]).filter((s) => JSON.stringify(s.Action).includes("ssm:"));
+      Object.values(t.findResources("AWS::IAM::Policy")).filter((p) => JSON.stringify(p.Properties.Roles).includes("PipelineServiceRole")).flatMap((p) => p.Properties.PolicyDocument.Statement as { Action: string | string[]; Resource: unknown }[]).filter((s) => JSON.stringify(s.Action).includes("ssm:"));
     expect(ssmStatements(preview)).toHaveLength(0);
     const prodSsm = ssmStatements(prod);
     expect(prodSsm).toHaveLength(1);
