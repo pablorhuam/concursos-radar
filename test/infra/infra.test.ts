@@ -248,9 +248,21 @@ describe("review fix: what CloudFront can read from the bucket", () => {
   const asList = <T>(x: T | T[] | undefined): T[] => (x === undefined ? [] : Array.isArray(x) ? x : [x]);
 
   /** Minimal S3 policy evaluation for the CloudFront service principal and s3:GetObject: explicit deny wins. */
+  // Synthesizing a stack costs ~100 ms or more (seconds on a loaded runner). The templates are read-only, so one
+  // synthesis per stage serves every probed key instead of one per key (21 syntheses per stage tripped the 5 s default).
+  const policies = new Map<string, Stmt[]>();
+  function bucketPolicy(stage: "preview" | "prod", webDir: string): Stmt[] {
+    const id = `${stage}:${webDir}`;
+    let policy = policies.get(id);
+    if (!policy) {
+      const t = siteTemplate(stage, { webAssetPath: webDir });
+      policy = Object.values(t.findResources("AWS::S3::BucketPolicy"))[0]!.Properties.PolicyDocument.Statement as Stmt[];
+      policies.set(id, policy);
+    }
+    return policy;
+  }
   function cloudFrontCanGet(stage: "preview" | "prod", webDir: string, key: string): boolean {
-    const t = siteTemplate(stage, { webAssetPath: webDir });
-    const policy = Object.values(t.findResources("AWS::S3::BucketPolicy"))[0]!.Properties.PolicyDocument.Statement as Stmt[];
+    const policy = bucketPolicy(stage, webDir);
     const forCf = policy.filter((s) => s.Principal?.Service === "cloudfront.amazonaws.com" && asList(s.Action).includes("s3:GetObject"));
     const denied = forCf.some(
       (s) =>
