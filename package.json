@@ -10,6 +10,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:ci-env": "bash scripts/test-ci-env.sh",
     "test:e2e": "npm run build && playwright test",
     "build": "tsx scripts/build-web.ts",
     "synth": "npm run build && cdk synth --quiet",

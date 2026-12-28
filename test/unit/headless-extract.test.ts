@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { scriptPath } from "../helpers/script-path.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const SCRIPT = new URL("../../scripts/headless-extract.sh", import.meta.url).pathname;
@@ -28,7 +29,7 @@ function installFakeKiro(body: string): string {
 const doc = (key: string, text: string) => writeFileSync(join(dir, "text", `${key}.txt`), text);
 const run = (env: Record<string, string | undefined> = {}) =>
   spawnSync("bash", [SCRIPT, join(dir, "text"), join(dir, "out")], {
-    env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin`, HOME: dir, KIRO_API_KEY: FAKE_KEY, KIRO_EXTRACT_BACKOFF_SECS: "0", ...env } as Record<string, string>,
+    env: { PATH: scriptPath(join(dir, "bin")), HOME: dir, KIRO_API_KEY: FAKE_KEY, KIRO_EXTRACT_BACKOFF_SECS: "0", ...env } as Record<string, string>,
     encoding: "utf8",
   });
 const argvLines = () => (existsSync(join(dir, "argv.log")) ? readFileSync(join(dir, "argv.log"), "utf8").trim().split("\n") : []);

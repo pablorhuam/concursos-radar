@@ -11,6 +11,7 @@ import type { Edital } from "../../src/core/types.js";
 import { EDITAIS_KEY, EDITAL_TEXT_PREFIX, EXTRACTIONS_PREFIX, parseServed, runPipeline, type PipelineDeps } from "../../src/pipeline/handler.js";
 import { run as fetchRun, selectCandidates } from "../../scripts/fetch-edital-text.mjs";
 import { MemoryItemStore, MemoryObjectStore } from "../helpers/fakes.js";
+import { scriptPath } from "../helpers/script-path.js";
 
 const NOW = new Date("2025-06-15T15:00:00Z");
 const EXTRACT_SH = new URL("../../scripts/headless-extract.sh", import.meta.url).pathname;
@@ -272,7 +273,7 @@ describe("chain: fetch edital text -> headless-extract.sh (fake kiro-cli) -> ing
     const answer = JSON.stringify({ ...GOOD, isencaoAte: f("2025-07-10", 0.99, "Isencao ate 10/07/2025 (frase inventada)") });
     writeFileSync(join(bin, "kiro-cli"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${dir}/argv.log"\ncat >/dev/null\ncat <<'EOF'\n${answer}\nEOF\n`);
     chmodSync(join(bin, "kiro-cli"), 0o755);
-    const r = spawnSync("bash", [EXTRACT_SH, join(dir, "edital-text"), dir], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, KIRO_API_KEY: "fake-key", KIRO_EXTRACT_MODEL: "claude-opus-5.5" } });
+    const r = spawnSync("bash", [EXTRACT_SH, join(dir, "edital-text"), dir], { encoding: "utf8", env: { PATH: scriptPath(bin), HOME: dir, KIRO_API_KEY: "fake-key", KIRO_EXTRACT_MODEL: "claude-opus-5.5" } });
     expect(r.status).toBe(0);
     expect(readFileSync(join(dir, "argv.log"), "utf8").trim()).toBe("chat --v3 --no-interactive --model claude-opus-5.5 --trust-tools=");
 
