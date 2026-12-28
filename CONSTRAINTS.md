@@ -55,6 +55,7 @@ Mudança que piora um limite só entra com justificativa explícita e aprovaçã
 | `npm run test:preview` (inclui cabeçalhos de cache e versão publicada) | sim, contra a URL publicada | sim, após o deploy do preview (`preview-deploy.yml`, com `EXPECTED_BUILD` igual ao `BUILD_ID` do build) | bloqueia |
 | Checagens de extração, assinatura, envio desligado e documentos | sim (dentro de `npm test`) | sim | bloqueia |
 | Execução real da extração e envio real | não, nunca sem aprovação do dono | não | não bloqueia; depende do dono (`docs/RUNBOOK.md`) |
+| Coleta headless agendada (`collect-headless.yml`, cron a cada 6 horas) | não | sim, só na `main`, precisa de `KIRO_API_KEY` | não bloqueia; o alarme `NoSuccessIn13h` mede a publicação |
 | Revisão de PR com Kiro headless | não | sim, precisa de `KIRO_API_KEY` | achados tratados antes do merge |
 | Deploy de produção | não | não | manual pelo dono |
 

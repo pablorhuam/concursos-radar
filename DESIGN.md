@@ -12,7 +12,8 @@ Serverless e barata: S3 privado atrás do CloudFront (OAC), três Lambdas (pipel
 flowchart LR
   EB[EventBridge Scheduler<br/>rate 6 hours] -->|mode collect| L[Lambda pipeline]
   L -->|lock condicional| D[(DynamoDB items + lock)]
-  L -->|workflow_dispatch<br/>token no SSM| GH[GitHub Actions<br/>collect-headless]
+  CR[cron 6 h do GitHub<br/>branch main] --> GH[GitHub Actions<br/>collect-headless]
+  L -.->|workflow_dispatch opcional<br/>token no SSM, desligado| GH
   GH -->|kiro-cli headless<br/>web_search| K[Kiro]
   GH -->|download do edital<br/>script, sem modelo| ED[Sites oficiais<br/>allowlist e robots.txt]
   GH -->|kiro-cli sem ferramentas<br/>extracao por edital| K
@@ -41,7 +42,7 @@ O fluxo é curto e linear (coletar, deduplicar, publicar), roda em segundos e te
 
 ## Onde roda o headless
 
-O Kiro headless roda em um workflow do GitHub Actions (`.github/workflows/collect-headless.yml`) disparado pela Lambda via `workflow_dispatch`, com o token de dispatch lido do SSM (apenas o nome do parâmetro está na IaC).
+O Kiro headless roda em um workflow do GitHub Actions (`.github/workflows/collect-headless.yml`) agendado pelo próprio GitHub (`schedule`, a cada 6 horas), sem token do GitHub na AWS. O disparo pela Lambda via `workflow_dispatch` continua disponível e desligado por padrão (decisão "a agenda da coleta headless fica no GitHub" abaixo).
 
 | Opção | Custo | Problema |
 |---|---|---|
@@ -50,6 +51,16 @@ O Kiro headless roda em um workflow do GitHub Actions (`.github/workflows/collec
 | Lambda em contêiner | Pouco | Empacotar o `kiro-cli` e respeitar o limite de 15 minutos; imagem para manter |
 
 Limites: Lambda 256 MB, timeout de 5 minutos; retry de 3 tentativas com espera exponencial por fonte; scheduler com 2 tentativas e idade máxima de 1 hora; no máximo 200 itens e 1 MB por saída do headless; no máximo 20 arquivos de inbox por execução.
+
+### Decisão: a agenda da coleta headless fica no GitHub, não num token na AWS
+
+Pedido do dono, preservado: "deixando só o secret KIRO_API_KEY para ele colar na tela do GitHub".
+
+- Problema: o disparo pela Lambda exige um token pessoal do GitHub no SSM, segredo que só o dono cria. Isso seria um segundo toque do dono.
+- Escolha: `schedule: cron "17 */6 * * *"` em `collect-headless.yml`. O GitHub agenda, grava no inbox por OIDC (`AWS_COLLECT_ROLE_ARN`) e invoca a Lambda em modo ingest. O EventBridge `rate(6 hours)` segue ingerindo e publicando. Sem token, a Lambda marca o disparo como "ignorado" só quando ainda não há status do headless; o status gravado pelo último ingest é preservado por até 13 horas (campo opcional `reportedAt` em `sources.headless`; meta antigo sem o campo continua válido e o relógio começa na primeira coleta). Depois disso a fonte vira `erro` ("sem coleta headless há mais de 13 horas").
+- Alternativa descartada: manter o token de dispatch como único caminho. Custo: um segredo de longa duração a mais, rotação manual e um toque a mais do dono.
+- Custo e segurança: nenhum recurso novo na AWS. A role de coleta continua só na branch `main` (`schedule` usa o `sub` da branch padrão), só `s3:PutObject` em `inbox/*` e `lambda:InvokeFunction` na função do pipeline, agora dos dois estágios (preview e produção), porque a produção ainda não existe e a coleta real roda no preview. O alvo vem das variáveis `COLLECT_BUCKET` e `COLLECT_FUNCTION`, validadas por regex.
+- Consequências: `headlessDispatch` passa a ser desligado por padrão em todos os estágios. Limitações: o GitHub só agenda a partir da branch padrão, pode atrasar, e desativa workflows agendados de repositório público após 60 dias sem atividade (mitigações em `docs/RUNBOOK.md`, seção 6).
 
 ## Extração de campos do edital (R3 e R4)
 
@@ -171,4 +182,5 @@ TypeScript estrito, ESM, imports relativos com `.js`. Interface em português, s
 | O `Scan` do resumo não escala além de cerca de 5 mil assinantes | O limite está documentado; o próximo passo é um índice por janela de vencimento, sem custo fixo novo |
 | Entre o envio e a gravação da janela uma queda pode repetir uma mensagem | Entrega pelo menos uma vez, aceita e declarada; a lista de ids já enviados limita a repetição a esse caso raro |
 | CloudFront e Function URL não foram exercitados num deploy real nesta rodada | O preview da rodada e o smoke de assinatura (`e2e-preview/smoke.spec.ts`) são a primeira prova; falha leva ao plano alternativo descrito acima |
+| A agenda do GitHub atrasa, e é desativada após 60 dias sem atividade em repositório público | `NoSuccessIn13h` mede só a publicação das fontes determinísticas; a coleta headless parada aparece como fonte `headless` em `erro` após 13 horas sem relato (`meta.json`, visível na página). Reativação e execução manual em `docs/RUNBOOK.md`, seção 6 |
 | A extração depende de um id de modelo inferido | Variável `KIRO_EXTRACT_MODEL`, modelo de reserva e queda segura para "Não extraído" |

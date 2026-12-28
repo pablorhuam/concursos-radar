@@ -127,6 +127,8 @@ export const sourceStatusSchema = z.object({
   status: z.enum(["ok", "erro", "ignorado"]),
   count: z.number().int().nonnegative(),
   erro: z.string().max(300).optional(),
+  /** When the source last reported (headless ingest). Optional: meta.json written before this field stays valid. */
+  reportedAt: z.iso.datetime({ offset: true }).optional(),
 });
 
 export const metaSchema = z.object({

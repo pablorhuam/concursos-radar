@@ -150,7 +150,7 @@ describe("headless fallback end to end (fake kiro-cli -> script -> inbox -> pipe
     const list = parseServed(objects.files.get(EDITAIS_KEY)?.body ?? null);
     expect(list.map((e) => e.fonte).sort()).toEqual(["dou", "headless"]);
     const m = metaSchema.parse(JSON.parse(objects.text(META_KEY) ?? ""));
-    expect(m.sources["headless"]).toEqual({ status: "ok", count: 1 });
+    expect(m.sources["headless"]).toEqual({ status: "ok", count: 1, reportedAt: NOW.toISOString() });
     expect(m.sources["dou"]?.status).toBe("ok");
     expect([...objects.files.keys()].some((k) => k.startsWith("inbox/"))).toBe(false);
   });
@@ -234,7 +234,7 @@ describe("headless fallback end to end (fake kiro-cli -> script -> inbox -> pipe
     const list = parseServed(objects.files.get(EDITAIS_KEY)?.body ?? null);
     expect(list.filter((e) => e.fonte === "headless")).toHaveLength(1);
     const m = metaSchema.parse(JSON.parse(objects.text(META_KEY) ?? ""));
-    expect(m.sources["headless"]).toEqual({ status: "ok", count: 1, erro: "1 itens rejeitados pela validacao" });
+    expect(m.sources["headless"]).toEqual({ status: "ok", count: 1, erro: "1 itens rejeitados pela validacao", reportedAt: NOW.toISOString() });
   });
 
   it("(e) nonzero exit (search failure): script writes nothing, previous data is kept, headless marked failed", async () => {
@@ -289,6 +289,76 @@ describe("headless fallback end to end (fake kiro-cli -> script -> inbox -> pipe
     const m = metaSchema.parse(JSON.parse(objects.text(META_KEY) ?? ""));
     expect(m.sources["headless"]?.status).toBe("ignorado");
     expect(m.sources["headless"]?.erro).toContain("token");
+  });
+
+  it("collect mode without a dispatch token keeps the headless status the last ingest reported (GitHub schedules the collection)", async () => {
+    const objects = new MemoryObjectStore();
+    const items = new MemoryItemStore();
+    objects.seed(
+      META_KEY,
+      JSON.stringify({
+        generatedAt: "2025-06-15T09:00:00Z",
+        lastSuccessAt: "2025-06-15T09:00:00Z",
+        sources: { headless: { status: "ok", count: 7 } },
+        sample: false,
+        counts: { total: 0, porCarreira: {} },
+        outrasRate: 0,
+      }),
+    );
+    const e = makeEdital({ fonte: "dou", inscricoesAte: "2025-07-01" });
+    const collectors = [{ fonte: "dou" as const, collect: async () => [{ ...e, id: editalId(e) }] }];
+    const noToken = () =>
+      dispatchHeadlessWorkflow({ tokenParamName: "/p", repository: "pablorhuam/concursos-radar", secrets: { getSecret: async () => null }, fetchImpl: () => { throw new Error("no token, no call"); } });
+    await runPipeline({ mode: "collect" }, pipelineDeps(objects, items, { collectors, dispatch: noToken }));
+    expect(metaSchema.parse(JSON.parse(objects.text(META_KEY) ?? "")).sources["headless"]).toMatchObject({ status: "ok", count: 7 });
+
+    // Not configured at all (no dispatch dependency) behaves the same.
+    await runPipeline({ mode: "collect" }, pipelineDeps(objects, items, { collectors }));
+    expect(metaSchema.parse(JSON.parse(objects.text(META_KEY) ?? "")).sources["headless"]).toMatchObject({ status: "ok", count: 7 });
+  });
+
+  describe("collect mode without a dispatch token and a silent headless schedule", () => {
+    async function runWithReport(hoursAgo: number) {
+      const objects = new MemoryObjectStore();
+      const items = new MemoryItemStore();
+      const reportedAt = new Date(NOW.getTime() - hoursAgo * 3_600_000).toISOString();
+      objects.seed(
+        META_KEY,
+        JSON.stringify({
+          generatedAt: "2025-06-15T09:00:00Z",
+          lastSuccessAt: "2025-06-15T09:00:00Z",
+          sources: { headless: { status: "ok", count: 7, reportedAt } },
+          sample: false,
+          counts: { total: 0, porCarreira: {} },
+          outrasRate: 0,
+        }),
+      );
+      const e = makeEdital({ fonte: "dou", inscricoesAte: "2025-07-01" });
+      const collectors = [{ fonte: "dou" as const, collect: async () => [{ ...e, id: editalId(e) }] }];
+      await runPipeline({ mode: "collect" }, pipelineDeps(objects, items, { collectors }));
+      const m = metaSchema.parse(JSON.parse(objects.text(META_KEY) ?? ""));
+      return m;
+    }
+
+    it("reports erro when the last headless report is 14 hours old, even though lastSuccessAt moves on", async () => {
+      const m = await runWithReport(14);
+      expect(m.sources["headless"]).toMatchObject({ status: "erro", count: 0, erro: "sem coleta headless há mais de 13 horas" });
+      expect(m.lastSuccessAt).toBe(NOW.toISOString());
+    });
+
+    it("keeps ok when the last headless report is 5 hours old", async () => {
+      const m = await runWithReport(5);
+      expect(m.sources["headless"]).toMatchObject({ status: "ok", count: 7 });
+    });
+  });
+
+  it("collect mode with a failing dispatch still reports the error over a previous ok", async () => {
+    const objects = new MemoryObjectStore();
+    const items = new MemoryItemStore();
+    objects.seed(META_KEY, JSON.stringify({ generatedAt: "2025-06-15T09:00:00Z", lastSuccessAt: "2025-06-15T09:00:00Z", sources: { headless: { status: "ok", count: 7 } }, sample: false, counts: { total: 0, porCarreira: {} }, outrasRate: 0 }));
+    const e = makeEdital({ fonte: "dou", inscricoesAte: "2025-07-01" });
+    await runPipeline({ mode: "collect" }, pipelineDeps(objects, items, { collectors: [{ fonte: "dou", collect: async () => [{ ...e, id: editalId(e) }] }], dispatch: async () => ({ status: "failed", reason: "GitHub respondeu HTTP 401" }) }));
+    expect(metaSchema.parse(JSON.parse(objects.text(META_KEY) ?? "")).sources["headless"]?.status).toBe("erro");
   });
 
   it("classify inbox: cargos without a rule match are assigned by the closed list and invalid ids fall back to outras", async () => {

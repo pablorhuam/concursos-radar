@@ -1,4 +1,6 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -61,16 +63,22 @@ describe("workflows", () => {
     expect(smoke.env?.["EXPECTED_BUILD"]).toBe("${{ env.BUILD_ID }}");
   });
 
-  it("collect-headless is dispatch-only, runs the script through bash and skips without KIRO_API_KEY", () => {
+  it("collect-headless schedules itself every 6 hours (no dispatch token needed), keeps manual dispatch, runs the script through bash and skips without KIRO_API_KEY", () => {
     const w = load("collect-headless.yml");
-    expect(Object.keys(w["on"])).toEqual(["workflow_dispatch"]);
+    expect(Object.keys(w["on"]).sort()).toEqual(["schedule", "workflow_dispatch"]);
+    expect(w["on"]["schedule"]).toEqual([{ cron: "17 */6 * * *" }]);
+    // Target comes from dispatch inputs, else from variables; only validated values leave the gate step.
+    const gate = steps("collect-headless.yml", "collect")[0]!;
+    expect(gate.env?.["INPUT_BUCKET"]).toBe("${{ inputs.bucket || vars.COLLECT_BUCKET }}");
+    expect(gate.env?.["INPUT_FUNCTION"]).toBe("${{ inputs.function || vars.COLLECT_FUNCTION }}");
+    expect(raw("collect-headless.yml")).not.toMatch(/\$\{\{\s*inputs\.(bucket|function)\s*\}\}/);
+    expect(raw("collect-headless.yml")).toContain("steps.gate.outputs.bucket");
     const text = raw("collect-headless.yml");
     expect(text).toContain("bash scripts/headless-collect.sh collect");
     expect(text).toContain("secrets.KIRO_API_KEY");
     expect(text).toContain("vars.AWS_COLLECT_ROLE_ARN");
     expect(text).toContain("headless skipped");
     expect(text).not.toContain("--trust-all-tools");
-    expect(text).not.toMatch(/^\s*schedule:/m);
     // The skip happens before any AWS or Kiro step, so data is never touched without the key.
     expect(text.indexOf("headless skipped")).toBeLessThan(text.indexOf("configure-aws-credentials"));
     expect(text.indexOf("headless skipped")).toBeLessThan(text.indexOf("Install Kiro CLI"));
@@ -83,6 +91,20 @@ describe("workflows", () => {
     expect(i, `step with "${needle}"`).toBeGreaterThanOrEqual(0);
     return i;
   };
+
+  it("the collect gate step, executed for real, accepts a valid target and refuses an invalid or missing one", () => {
+    const run = steps("collect-headless.yml", "collect")[0]!.run as string;
+    const gate = (env: Record<string, string>): string[] => {
+      const out = join(mkdtempSync(join(tmpdir(), "gate-")), "output");
+      writeFileSync(out, "");
+      spawnSync("bash", ["-c", run], { env: { PATH: process.env["PATH"] ?? "", GITHUB_OUTPUT: out, KIRO_API_KEY: "k", AWS_COLLECT_ROLE_ARN: "r", INPUT_BUCKET: "", INPUT_FUNCTION: "", ...env } });
+      return readFileSync(out, "utf8").trim().split("\n");
+    };
+    expect(gate({ INPUT_BUCKET: "concursos-radar-preview-sitebucket-abc", INPUT_FUNCTION: "concursos-radar-preview-pipeline" })).toEqual(["bucket=concursos-radar-preview-sitebucket-abc", "function=concursos-radar-preview-pipeline", "enabled=true"]);
+    expect(gate({ INPUT_BUCKET: "bad;touch x", INPUT_FUNCTION: "f" })).toEqual(["enabled=false"]);
+    expect(gate({})).toEqual(["enabled=false"]);
+    expect(gate({ KIRO_API_KEY: "", INPUT_BUCKET: "concursos-radar-preview-sitebucket-abc", INPUT_FUNCTION: "f" })).toEqual(["enabled=false"]);
+  });
 
   it("review fix: headless job order is install Kiro, run Kiro WITHOUT AWS credentials, then configure AWS, upload, invoke", () => {
     const list = steps("collect-headless.yml", "collect");

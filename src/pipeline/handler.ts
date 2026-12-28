@@ -312,6 +312,9 @@ export async function runPipeline(event: PipelineEvent, deps: PipelineDeps): Pro
   }
 }
 
+/** Same window as the NoSuccessIn13h alarm: two missed 6-hour runs plus slack. */
+const HEADLESS_SILENCE_MS = 13 * 3_600_000;
+
 async function runUnlocked(event: PipelineEvent, deps: PipelineDeps): Promise<PipelineSummary> {
   const now = (deps.now ?? (() => new Date()))();
   const log = deps.log ?? (() => undefined);
@@ -351,17 +354,33 @@ async function runUnlocked(event: PipelineEvent, deps: PipelineDeps): Promise<Pi
       } catch (err) {
         d = { status: "failed", reason: errMessage(err) };
       }
-      if (d.status === "skipped") extraStatus[HEADLESS_FONTE] = { status: "ignorado", count: 0, erro: d.reason.slice(0, 300) };
-      else if (d.status === "failed") extraStatus[HEADLESS_FONTE] = { status: "erro", count: 0, erro: d.reason.slice(0, 300) };
+      // skipped: no dispatch token. GitHub's own schedule runs the collection, so the status its last ingest reported
+      // stays; a status is only written when none exists yet.
+      if (d.status === "skipped" && !prevMeta?.sources[HEADLESS_FONTE]) {
+        extraStatus[HEADLESS_FONTE] = { status: "ignorado", count: 0, erro: d.reason.slice(0, 300) };
+      } else if (d.status === "failed") extraStatus[HEADLESS_FONTE] = { status: "erro", count: 0, erro: d.reason.slice(0, 300) };
       // dispatched: the previous headless status stays until the ingest run reports.
-    } else {
+    } else if (!prevMeta?.sources[HEADLESS_FONTE]) {
       extraStatus[HEADLESS_FONTE] = { status: "ignorado", count: 0, erro: "headless nao configurado" };
+    }
+    // The headless status is preserved between ingests, but not forever: if no ingest reported for 13 hours
+    // (the NoSuccessIn13h window) the scheduled collection is dead and the source must show it. lastSuccessAt
+    // and PublishSuccess follow the deterministic sources, so they cannot reveal this.
+    const kept = prevMeta?.sources[HEADLESS_FONTE];
+    if (kept && !extraStatus[HEADLESS_FONTE] && kept.status !== "ignorado") {
+      const reported = kept.reportedAt ? new Date(kept.reportedAt).getTime() : Number.NaN;
+      if (Number.isNaN(reported)) {
+        // Meta written before reportedAt existed: start the clock now instead of guessing.
+        extraStatus[HEADLESS_FONTE] = { ...kept, reportedAt: now.toISOString() };
+      } else if (now.getTime() - reported > HEADLESS_SILENCE_MS) {
+        extraStatus[HEADLESS_FONTE] = { status: "erro", count: 0, erro: "sem coleta headless há mais de 13 horas", reportedAt: kept.reportedAt };
+      }
     }
   } else {
     inbox = await readInbox(deps.objects, now, event.headlessError);
     results.push(...inbox.results);
     incoming.push(...inbox.incoming);
-    extraStatus[HEADLESS_FONTE] = inbox.status;
+    extraStatus[HEADLESS_FONTE] = inbox.status.status === "ignorado" ? inbox.status : { ...inbox.status, reportedAt: now.toISOString() };
   }
 
   // Dedupe against the store (the store holds every edital ever seen; the site gets the recent ones).
