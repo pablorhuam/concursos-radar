@@ -281,6 +281,25 @@ describe("preview sample data survives runs with no data", () => {
     expect(summary.published).toBe(true);
     expect(meta(objects).sample).toBe(false);
     expect(meta(objects).banner).toBeUndefined();
+    // The sample is not a source that ran: its "ok, 12" must not outlive the sample it described (seen in the preview).
+    expect(meta(objects).sources).not.toHaveProperty("amostra");
+    expect(meta(objects).sources["dou"]?.status).toBe("ok");
+  });
+
+  it("a run that publishes nothing keeps describing the sample that is still served, amostra status included", async () => {
+    const { buildSampleData } = await import("../../scripts/build-sample-data.js");
+    const sample = buildSampleData(NOW);
+    const objects = new MemoryObjectStore();
+    const enc = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
+    await objects.put(EDITAIS_KEY, enc({ editais: sample.editais }), { contentType: "application/json", cacheControl: "x" });
+    await objects.put(META_KEY, enc(sample.meta), { contentType: "application/json", cacheControl: "x" });
+    const summary = await runPipeline(
+      { mode: "collect" },
+      { objects, items: new MemoryItemStore(), collectors: [source("dou", () => [])], now: () => NOW, sleep: async () => undefined },
+    );
+    expect(summary.published).toBe(false);
+    expect(meta(objects).sample).toBe(true);
+    expect(meta(objects).sources["amostra"]?.status).toBe("ok");
   });
 });
 
