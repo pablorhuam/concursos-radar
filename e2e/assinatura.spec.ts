@@ -268,6 +268,8 @@ test.describe("assinatura: fluxo completo no navegador", () => {
       await expect(heading(page)).toHaveText("Receber concursos por e-mail ou WhatsApp");
       await fillAndSend(page, { channel: "E-mail", value: fakeEmail() });
       await expect(heading(page)).toHaveText("Falta confirmar: enviamos um link");
+      // Reloading while the sandbox outbox is still loading would abort that request.
+      await expect(page.locator("#outbox .msg")).toHaveCount(1);
       await page.reload();
     }
     await expect(heading(page)).toHaveText("Receber concursos por e-mail ou WhatsApp");
