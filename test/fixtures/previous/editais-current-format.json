@@ -1,0 +1,251 @@
+{
+ "editais": [
+  {
+   "id": "cf47b8cd7a5b49035bec0ce4a83056a5",
+   "fonte": "amostra",
+   "urlOriginal": "https://www.gov.br/",
+   "orgao": "Orgao Federal de Exemplo (AMOSTRA)",
+   "esfera": "federal",
+   "uf": "DF",
+   "titulo": "AMOSTRA: Concurso fictício 01/2025",
+   "publicadoEm": "2025-06-14",
+   "inscricoesAte": "2025-07-05",
+   "vagas": 40,
+   "numeroEdital": "1",
+   "anoEdital": 2025,
+   "cargos": [
+    {
+     "nome": "Analista Administrativo",
+     "escolaridade": "Superior",
+     "carreiraId": "administrativa"
+    },
+    {
+     "nome": "Tecnico Administrativo",
+     "escolaridade": "Medio",
+     "carreiraId": "administrativa"
+    }
+   ],
+   "carreiras": [
+    "administrativa"
+   ],
+   "status": "aberto",
+   "coletadoEm": "2025-06-15T15:00:00.000Z",
+   "classificadoPor": "regra"
+  },
+  {
+   "id": "6ed20854f76c22f39166886ebd0e23fe",
+   "fonte": "amostra",
+   "urlOriginal": "https://www.gov.br/",
+   "orgao": "Tribunal de Exemplo (AMOSTRA)",
+   "esfera": "federal",
+   "uf": "DF",
+   "titulo": "AMOSTRA: Concurso fictício 02/2025",
+   "publicadoEm": "2025-06-11",
+   "inscricoesAte": "2025-07-04",
+   "vagas": 25,
+   "numeroEdital": "2",
+   "anoEdital": 2025,
+   "cargos": [
+    {
+     "nome": "Analista Judiciario",
+     "escolaridade": "Superior",
+     "carreiraId": "juridica"
+    },
+    {
+     "nome": "Tecnico Judiciario",
+     "escolaridade": "Medio",
+     "carreiraId": "juridica"
+    }
+   ],
+   "carreiras": [
+    "juridica"
+   ],
+   "status": "aberto",
+   "coletadoEm": "2025-06-15T15:00:00.000Z",
+   "classificadoPor": "regra"
+  },
+  {
+   "id": "226ae107217cfde8b6156f76b91bc41c",
+   "fonte": "amostra",
+   "urlOriginal": "https://www.gov.br/",
+   "orgao": "Secretaria de Saude de Exemplo (AMOSTRA)",
+   "esfera": "estadual",
+   "uf": "SP",
+   "titulo": "AMOSTRA: Concurso fictício 03/2025",
+   "publicadoEm": "2025-06-08",
+   "inscricoesAte": "2025-07-03",
+   "vagas": 120,
+   "numeroEdital": "3",
+   "anoEdital": 2025,
+   "cargos": [
+    {
+     "nome": "Enfermeiro",
+     "escolaridade": "Superior",
+     "carreiraId": "saude"
+    },
+    {
+     "nome": "Tecnico de Enfermagem",
+     "escolaridade": "Medio",
+     "carreiraId": "saude"
+    }
+   ],
+   "carreiras": [
+    "saude"
+   ],
+   "status": "aberto",
+   "coletadoEm": "2025-06-15T15:00:00.000Z",
+   "classificadoPor": "regra"
+  },
+  {
+   "id": "310abd6b0136e1c6823c41fda231a47c",
+   "fonte": "amostra",
+   "urlOriginal": "https://www.gov.br/",
+   "orgao": "Policia Civil de Exemplo (AMOSTRA)",
+   "esfera": "estadual",
+   "uf": "MG",
+   "titulo": "AMOSTRA: Concurso fictício 04/2025",
+   "publicadoEm": "2025-06-05",
+   "inscricoesAte": "2025-07-02",
+   "vagas": 80,
+   "numeroEdital": "4",
+   "anoEdital": 2025,
+   "cargos": [
+    {
+     "nome": "Delegado de Policia",
+     "escolaridade": "Superior",
+     "carreiraId": "policial-seguranca"
+    },
+    {
+     "nome": "Agente de Policia",
+     "escolaridade": "Superior",
+     "carreiraId": "outras"
+    }
+   ],
+   "carreiras": [
+    "policial-seguranca",
+    "outras"
+   ],
+   "status": "aberto",
+   "coletadoEm": "2025-06-15T15:00:00.000Z",
+   "classificadoPor": "regra"
+  },
+  {
+   "id": "eb2342de876c96375dda4ea458e0741f",
+   "fonte": "amostra",
+   "urlOriginal": "https://www.gov.br/",
+   "orgao": "Secretaria da Fazenda de Exemplo (AMOSTRA)",
+   "esfera": "estadual",
+   "uf": "RS",
+   "titulo": "AMOSTRA: Concurso fictício 05/2025",
+   "publicadoEm": "2025-06-02",
+   "inscricoesAte": "2025-07-01",
+   "vagas": 30,
+   "numeroEdital": "5",
+   "anoEdital": 2025,
+   "cargos": [
+    {
+     "nome": "Auditor Fiscal da Receita Estadual",
+     "escolaridade": "Superior",
+     "carreiraId": "fiscal-tributaria"
+    }
+   ],
+   "carreiras": [
+    "fiscal-tributaria"
+   ],
+   "status": "aberto",
+   "coletadoEm": "2025-06-15T15:00:00.000Z",
+   "classificadoPor": "regra"
+  },
+  {
+   "id": "d0739c3ab774d0be7396cb32d302c0a6",
+   "fonte": "amostra",
+   "urlOriginal": "https://www.gov.br/",
+   "orgao": "Instituto Federal de Exemplo (AMOSTRA)",
+   "esfera": "federal",
+   "uf": "BA",
+   "titulo": "AMOSTRA: Concurso fictício 06/2025",
+   "publicadoEm": "2025-05-30",
+   "inscricoesAte": "2025-06-30",
+   "vagas": 60,
+   "numeroEdital": "6",
+   "anoEdital": 2025,
+   "cargos": [
+    {
+     "nome": "Professor de Ensino Basico, Tecnico e Tecnologico",
+     "escolaridade": "Superior",
+     "carreiraId": "educacao-magisterio"
+    }
+   ],
+   "carreiras": [
+    "educacao-magisterio"
+   ],
+   "status": "aberto",
+   "coletadoEm": "2025-06-15T15:00:00.000Z",
+   "classificadoPor": "regra"
+  },
+  {
+   "id": "0a7921bc985525fc97e1fb37b2377c26",
+   "fonte": "amostra",
+   "urlOriginal": "https://www.gov.br/",
+   "orgao": "Agencia de Tecnologia de Exemplo (AMOSTRA)",
+   "esfera": "estadual",
+   "uf": "PR",
+   "titulo": "AMOSTRA: Concurso fictício 07/2025",
+   "publicadoEm": "2025-05-27",
+   "inscricoesAte": "2025-06-29",
+   "vagas": 35,
+   "numeroEdital": "7",
+   "anoEdital": 2025,
+   "cargos": [
+    {
+     "nome": "Analista de Tecnologia da Informacao",
+     "escolaridade": "Superior",
+     "carreiraId": "tecnologia-informacao"
+    },
+    {
+     "nome": "Desenvolvedor de Sistemas",
+     "escolaridade": "Superior",
+     "carreiraId": "tecnologia-informacao"
+    }
+   ],
+   "carreiras": [
+    "tecnologia-informacao"
+   ],
+   "status": "aberto",
+   "coletadoEm": "2025-06-15T15:00:00.000Z",
+   "classificadoPor": "regra"
+  },
+  {
+   "id": "9097ae55091aecd86e6c88f023d7efed",
+   "fonte": "amostra",
+   "urlOriginal": "https://www.gov.br/",
+   "orgao": "Departamento de Obras de Exemplo (AMOSTRA)",
+   "esfera": "estadual",
+   "uf": "PE",
+   "titulo": "AMOSTRA: Concurso fictício 08/2025",
+   "publicadoEm": "2025-05-24",
+   "inscricoesAte": "2025-06-28",
+   "vagas": 15,
+   "numeroEdital": "8",
+   "anoEdital": 2025,
+   "cargos": [
+    {
+     "nome": "Engenheiro Civil",
+     "escolaridade": "Superior",
+     "carreiraId": "engenharia-arquitetura"
+    },
+    {
+     "nome": "Arquiteto",
+     "escolaridade": "Superior",
+     "carreiraId": "engenharia-arquitetura"
+    }
+   ],
+   "carreiras": [
+    "engenharia-arquitetura"
+   ],
+   "status": "aberto",
+   "coletadoEm": "2025-06-15T15:00:00.000Z",
+   "classificadoPor": "regra"
+  }
+ ]
+}

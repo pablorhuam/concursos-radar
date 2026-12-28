@@ -9,6 +9,7 @@ import { CARREIRA_IDS, metaSchema } from "../../src/core/schema.js";
 import type { Edital } from "../../src/core/types.js";
 import { dispatchHeadlessWorkflow } from "../../src/pipeline/dispatch.js";
 import { EDITAIS_KEY, META_KEY, parseServed, runPipeline, type PipelineDeps } from "../../src/pipeline/handler.js";
+import { scriptPath } from "../helpers/script-path.js";
 import { MemoryItemStore, MemoryObjectStore } from "../helpers/fakes.js";
 import { makeEdital } from "../unit/helpers.js";
 
@@ -77,7 +78,7 @@ async function seedPrevious(objects: MemoryObjectStore, items: MemoryItemStore):
 async function collectAndIngest(fakeBody: string, objects: MemoryObjectStore, items: MemoryItemStore) {
   const bin = installFakeKiro(fakeBody);
   const out = join(dir, "candidates.json");
-  const r = runScript(["collect", out], { PATH: `${bin}:/usr/bin:/bin`, KIRO_API_KEY: FAKE_KEY });
+  const r = runScript(["collect", out], { PATH: scriptPath(bin), KIRO_API_KEY: FAKE_KEY });
   if (r.status === 0) {
     objects.seed("inbox/editais-run1.json", readFileSync(out));
   }
@@ -90,7 +91,7 @@ describe("headless script", () => {
   it("refuses to run without KIRO_API_KEY, does not call kiro-cli and writes nothing", () => {
     const bin = installFakeKiro("echo '{}'");
     const out = join(dir, "o.json");
-    const r = runScript(["collect", out], { PATH: `${bin}:/usr/bin:/bin` });
+    const r = runScript(["collect", out], { PATH: scriptPath(bin) });
     expect(r.status).toBe(3);
     expect(r.stderr).toContain("KIRO_API_KEY");
     expect(existsSync(join(dir, "argv.log"))).toBe(false);
@@ -106,7 +107,7 @@ describe("headless script", () => {
   it("calls kiro-cli with only documented flags, scoped trust, the prompt on stdin, and never leaks the key", () => {
     const bin = installFakeKiro(fakeOutput('{"editais":[]}'));
     const out = join(dir, "o.json");
-    const r = runScript(["collect", out], { PATH: `${bin}:/usr/bin:/bin`, KIRO_API_KEY: FAKE_KEY });
+    const r = runScript(["collect", out], { PATH: scriptPath(bin), KIRO_API_KEY: FAKE_KEY });
     expect(r.status).toBe(0);
     const argv = readFileSync(join(dir, "argv.log"), "utf8").trim();
     expect(argv).toBe(KIRO_HEADLESS_ARGS.join(" "));
@@ -129,7 +130,7 @@ describe("headless script", () => {
     const bin = installFakeKiro(fakeOutput('{"classificacoes":[]}'));
     const data = join(dir, "cargos.json");
     writeFileSync(data, JSON.stringify(["Cargo Estranho"]));
-    const r = runScript(["classify", join(dir, "c.json"), data], { PATH: `${bin}:/usr/bin:/bin`, KIRO_API_KEY: FAKE_KEY });
+    const r = runScript(["classify", join(dir, "c.json"), data], { PATH: scriptPath(bin), KIRO_API_KEY: FAKE_KEY });
     expect(r.status).toBe(0);
     const stdin = readFileSync(join(dir, "stdin.log"), "utf8");
     expect(stdin).toContain("lista fechada");
@@ -345,7 +346,7 @@ describe("headless fallback end to end (fake kiro-cli -> script -> inbox -> pipe
     };
     const bin = installFakeKiro(fakeOutput(JSON.stringify({ editais: [item] })));
     const out = join(dir, "candidates.json");
-    const r = runScript(["collect", out], { PATH: `${bin}:/usr/bin:/bin`, KIRO_API_KEY: FAKE_KEY });
+    const r = runScript(["collect", out], { PATH: scriptPath(bin), KIRO_API_KEY: FAKE_KEY });
     expect(r.status).toBe(0);
     objects.seed("inbox/editais-run1.json", readFileSync(out));
 

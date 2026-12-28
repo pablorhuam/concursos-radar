@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { HEADLESS_FONTE, ingestHeadlessOutput, parseClassifyOutput } from "../collectors/headless.js";
 import type { Collector } from "../collectors/types.js";
+import { applyExtraction, documentKey, markFailedAttempt, validateExtraction } from "../core/extraction.js";
 import { normalizeText } from "../core/normalize.js";
 import { mergeEditais, primaryKey, secondaryKey } from "../core/dedupe.js";
 import { isRecent } from "../core/recency.js";
@@ -16,6 +17,13 @@ export const EDITAIS_KEY = "editais.json";
 export const META_KEY = "meta.json";
 export const INBOX_PREFIX = "inbox/";
 export const VERSIONS_PREFIX = "versions/";
+/** One file per edital document written by the headless extraction job: inbox/extractions/<key>.json. */
+export const EXTRACTIONS_PREFIX = "inbox/extractions/";
+/** Text the extraction read, kept so the ingest can check each quote against it: inbox/edital-text/<key>.txt. */
+export const EDITAL_TEXT_PREFIX = "inbox/edital-text/";
+export const MAX_EXTRACTION_FILES = 50;
+export const MAX_EXTRACTION_BYTES = 256 * 1024;
+export const MAX_EDITAL_TEXT_BYTES = 400 * 1024;
 
 const JSON_PUT: PutOptions = {
   contentType: "application/json; charset=utf-8",
@@ -143,8 +151,10 @@ async function readInbox(objects: ObjectStore, now: Date, headlessError: string 
     out.status = { status: "erro", count: 0, erro: headlessError.slice(0, 300) };
     return out;
   }
-  const keys = (await objects.list(INBOX_PREFIX)).sort().slice(0, 20);
-  const editaisKeys = keys.filter((k) => k.startsWith(`${INBOX_PREFIX}editais-`));
+  // Filter by kind before limiting, so extraction and text files can never crowd out the candidate files.
+  const all = (await objects.list(INBOX_PREFIX)).sort();
+  const editaisKeys = all.filter((k) => k.startsWith(`${INBOX_PREFIX}editais-`)).slice(0, 20);
+  const keys = [...all.filter((k) => k.startsWith(`${INBOX_PREFIX}classify-`)).slice(0, 20), ...editaisKeys];
   const errors: string[] = [];
   let anyOk = false;
   let rejected = 0;
@@ -204,6 +214,80 @@ function applyClassification(editais: Edital[], files: { raw: string }[]): Edita
   });
 }
 
+const extractionWrapper = z.object({
+  id: z.string().regex(/^[a-f0-9]{32}$/),
+  modelo: z.string().regex(/^[A-Za-z0-9._-]{1,60}$/).optional(),
+  /** Short code written by the scripts when a document could not be read or the model never answered with JSON. */
+  falha: z.string().max(60).optional(),
+  dados: z.unknown().optional(),
+});
+
+interface ExtractionOutcome {
+  editais: Edital[];
+  applied: number;
+  failed: number;
+  /** Extraction and text keys safe to delete once the run is published. */
+  validKeys: string[];
+  /** Unusable files: deleted right away. */
+  invalidKeys: string[];
+}
+
+/**
+ * Apply the extraction files to the editais they reference. Everything in the files is untrusted: each one is
+ * size-limited, parsed, matched to an edital by document key, and validated field by field against the text the
+ * model read. A bad file only marks that one edital (partial or not extracted); it never rejects the publication.
+ */
+async function applyExtractions(objects: ObjectStore, editais: Edital[], now: Date, log: (m: string, f?: Record<string, unknown>) => void): Promise<ExtractionOutcome> {
+  const out: ExtractionOutcome = { editais, applied: 0, failed: 0, validKeys: [], invalidKeys: [] };
+  const keys = (await objects.list(EXTRACTIONS_PREFIX))
+    .filter((k) => /^inbox\/extractions\/[a-f0-9]{32}\.json$/.test(k))
+    .sort()
+    .slice(0, MAX_EXTRACTION_FILES);
+  if (keys.length === 0) return out;
+  const byDoc = new Map<string, number>();
+  editais.forEach((e, i) => byDoc.set(documentKey(e.urlOriginal), i));
+  const next = [...editais];
+  for (const key of keys) {
+    const body = await objects.get(key);
+    const parsed = (() => {
+      if (!body || body.byteLength > MAX_EXTRACTION_BYTES) return null;
+      try {
+        const w = extractionWrapper.safeParse(JSON.parse(Buffer.from(body).toString("utf8")));
+        return w.success ? w.data : null;
+      } catch {
+        return null;
+      }
+    })();
+    const idx = parsed ? byDoc.get(parsed.id) : undefined;
+    if (!parsed || idx === undefined) {
+      out.invalidKeys.push(key);
+      out.failed += 1;
+      continue;
+    }
+    const textKey = `${EDITAL_TEXT_PREFIX}${parsed.id}.txt`;
+    const edital = next[idx] as Edital;
+    if (parsed.falha !== undefined || parsed.dados === undefined) {
+      next[idx] = markFailedAttempt(edital, now, parsed.falha ?? "saida_invalida");
+      out.failed += 1;
+    } else {
+      const textBytes = await objects.get(textKey);
+      const sourceText = textBytes && textBytes.byteLength <= MAX_EDITAL_TEXT_BYTES ? Buffer.from(textBytes).toString("utf8") : undefined;
+      const result = validateExtraction(parsed.dados, { now, publicadoEm: edital.publicadoEm, ...(sourceText !== undefined ? { sourceText } : {}) });
+      if (result.status === "nao_extraido") {
+        next[idx] = markFailedAttempt(edital, now, "saida_invalida");
+        out.failed += 1;
+      } else {
+        next[idx] = applyExtraction(edital, result, { now, ...(parsed.modelo ? { modelo: parsed.modelo } : {}) });
+        out.applied += 1;
+      }
+      log("extraction validated", { key: parsed.id, status: result.status, issues: result.issues.slice(0, 20) });
+    }
+    out.validKeys.push(key, textKey);
+  }
+  out.editais = next;
+  return out;
+}
+
 /** Longer than the Lambda timeout (5 min), so a live run is never overtaken; a crashed run frees itself after this. */
 export const LOCK_TTL_SECONDS = 360;
 
@@ -245,6 +329,7 @@ async function runUnlocked(event: PipelineEvent, deps: PipelineDeps): Promise<Pi
   const incoming: Edital[] = [];
   const extraStatus: Record<string, SourceStatus> = {};
   let inbox: InboxOutcome | null = null;
+  let extractions: ExtractionOutcome | null = null;
 
   if (event.mode === "collect") {
     for (const c of deps.collectors) {
@@ -291,6 +376,15 @@ async function runUnlocked(event: PipelineEvent, deps: PipelineDeps): Promise<Pi
   if (seeded.length > 0) log("store seeded from served editais.json", { count: seeded.length });
   let merged = mergeEditais([...stored.map((s) => s.edital), ...seeded], incoming);
   if (inbox) merged = applyClassification(merged, inbox.classifyFiles);
+  if (event.mode === "ingest") {
+    // A failure here must never block publication: the collected editais are published either way.
+    try {
+      extractions = await applyExtractions(deps.objects, merged, now, log);
+      merged = extractions.editais;
+    } catch (err) {
+      log("extraction ingest failed", { erro: errMessage(err) });
+    }
+  }
 
   let conflicts = 0;
   if (results.some((r) => r.ok)) {
@@ -326,12 +420,12 @@ async function runUnlocked(event: PipelineEvent, deps: PipelineDeps): Promise<Pi
 
   if (decision.publish) {
     await publishAtomic(deps.objects, decision.editais, meta, now);
-    for (const key of inbox?.validKeys ?? []) await deps.objects.delete(key);
+    for (const key of [...(inbox?.validKeys ?? []), ...(extractions?.validKeys ?? [])]) await deps.objects.delete(key);
   } else {
     // Keep the previous editais.json byte for byte; only record the failure in meta.json.
     await deps.objects.put(META_KEY, enc(metaSchema.parse(meta)), JSON_PUT);
   }
-  for (const key of inbox?.invalidKeys ?? []) await deps.objects.delete(key);
+  for (const key of [...(inbox?.invalidKeys ?? []), ...(extractions?.invalidKeys ?? [])]) await deps.objects.delete(key);
 
   log("run finished", { mode: event.mode, published: decision.publish, reason: decision.reason, total: decision.editais.length });
   return {

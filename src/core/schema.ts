@@ -28,12 +28,64 @@ export const esferaSchema = z.enum(["federal", "estadual", "municipal"]);
 export const editalStatusSchema = z.enum(["aberto", "encerrado", "previsto", "suspenso"]);
 export const classificadoPorSchema = z.enum(["regra", "headless", "manual"]);
 
+export const NIVEIS = ["fundamental", "medio", "tecnico", "superior", "outro"] as const;
+export const nivelSchema = z.enum(NIVEIS);
+
 export const cargoSchema = z.object({
   nome: z.string().min(1).max(200),
   carreiraId: carreiraIdSchema,
   escolaridade: z.string().min(1).max(100),
   remuneracao: z.number().nonnegative().optional(),
+  /** Optional education level, set from a confirmed extraction. Old data has no `nivel`. */
+  nivel: nivelSchema.optional(),
 });
+
+export const UFS = [
+  "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI",
+  "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO",
+] as const;
+
+export const campoStatusSchema = z.enum(["confirmado", "nao_confirmado"]);
+
+/** One extracted field: value, confidence, validation status and the source quote. All of it is optional on the edital. */
+function campo<T extends z.ZodType>(valor: T) {
+  return z.object({
+    valor,
+    confianca: z.number().min(0).max(1),
+    status: campoStatusSchema,
+    trecho: z.string().max(300).optional(),
+    pagina: z.number().int().positive().max(10_000).optional(),
+  });
+}
+
+const dayOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const reais = z.number().nonnegative().max(10_000_000);
+
+export const extracaoSchema = z.object({
+  inscricoesDe: campo(dateOrDatetimeSchema).optional(),
+  inscricoesAte: campo(dateOrDatetimeSchema).optional(),
+  /** One date, or a period when the exam spans several days. */
+  dataProva: campo(z.union([dayOnly, z.object({ de: dayOnly, ate: dayOnly })])).optional(),
+  taxaInscricao: campo(
+    z.object({
+      min: reais,
+      max: reais,
+      porNivel: z.array(z.object({ nivel: nivelSchema, valor: reais })).max(5).optional(),
+    }),
+  ).optional(),
+  isencaoDe: campo(dateOrDatetimeSchema).optional(),
+  isencaoAte: campo(dateOrDatetimeSchema).optional(),
+  remuneracao: campo(z.object({ min: reais, max: reais })).optional(),
+  orgao: campo(z.string().min(1).max(200)).optional(),
+  uf: campo(z.enum(UFS)).optional(),
+  cidades: campo(z.array(z.string().min(1).max(100)).min(1).max(20)).optional(),
+  cargos: z
+    .array(z.object({ nome: z.string().min(1).max(200), nivel: campo(nivelSchema) }))
+    .max(100)
+    .optional(),
+});
+
+export const extracaoStatusSchema = z.enum(["ok", "parcial", "nao_extraido", "pendente"]);
 
 export const editalSchema = z.object({
   id: z.string().min(1).max(100),
@@ -57,6 +109,17 @@ export const editalSchema = z.object({
   numeroEdital: z.string().min(1).max(50).optional(),
   anoEdital: z.number().int().min(1990).max(2100).optional(),
   inscricoesDe: dateOrDatetimeSchema.optional(),
+  // Extraction from the official edital document (see extraction.ts). Every field is optional so
+  // published data from before this feature keeps parsing. Legacy top-level fields stay the compatibility
+  // source: readers use `extracao` first, then the legacy field.
+  extracao: extracaoSchema.optional(),
+  extracaoStatus: extracaoStatusSchema.optional(),
+  extraidoEm: z.iso.datetime({ offset: true }).optional(),
+  modelo: z.string().min(1).max(60).optional(),
+  /** Extraction attempts so far (retry budget is 3). */
+  extracaoTentativas: z.number().int().min(0).max(100).optional(),
+  /** Why the document could not be read or extracted (robots, sem_texto, ...). Short code, never model prose. */
+  extracaoMotivo: z.string().max(60).optional(),
 });
 
 export const sourceStatusSchema = z.object({

@@ -1,4 +1,4 @@
-import { CfnOutput, Duration, RemovalPolicy, Stack, Tags, type StackProps } from "aws-cdk-lib";
+import { Aws, CfnOutput, Duration, Fn, RemovalPolicy, Stack, Tags, type StackProps } from "aws-cdk-lib";
 import * as budgets from "aws-cdk-lib/aws-budgets";
 import * as cloudfront from "aws-cdk-lib/aws-cloudfront";
 import * as origins from "aws-cdk-lib/aws-cloudfront-origins";
@@ -13,6 +13,7 @@ import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as s3deploy from "aws-cdk-lib/aws-s3-deployment";
 import * as scheduler from "aws-cdk-lib/aws-scheduler";
+import * as ssm from "aws-cdk-lib/aws-ssm";
 import * as sns from "aws-cdk-lib/aws-sns";
 import * as subs from "aws-cdk-lib/aws-sns-subscriptions";
 import * as sqs from "aws-cdk-lib/aws-sqs";
@@ -22,6 +23,24 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export type Stage = "preview" | "prod";
+
+export interface WebCacheGroup {
+  include: readonly string[];
+  cacheControl: string;
+}
+
+/**
+ * Cache-Control per kind of file in dist/web (see DESIGN.md, "Cache e versionamento").
+ * - pages: always revalidated (ETag keeps it a cheap 304), so a deploy is visible on the next load. app.js and
+ *   styles.css are no-cache shims that forward to the hashed files for pages an old client still has cached.
+ * - hashed: content-hashed names, never change, cached for a year.
+ * - icons: fixed names, so a moderate lifetime.
+ */
+export const WEB_CACHE_GROUPS = {
+  pages: { include: ["index.html", "privacidade.html", "app.js", "styles.css"], cacheControl: "no-cache" },
+  hashed: { include: ["app.*.js", "styles.*.css"], cacheControl: "public, max-age=31536000, immutable" },
+  icons: { include: ["favicon.svg", "apple-touch-icon.png"], cacheControl: "public, max-age=86400" },
+} as const satisfies Record<string, WebCacheGroup>;
 
 export const PROJECT = "concursos-radar";
 export const REPOSITORY = "pablorhuam/concursos-radar";
@@ -33,6 +52,16 @@ export const names = (stage: Stage) => ({
   table: `${PROJECT}-${stage}-items`,
   schedule: `${PROJECT}-${stage}-every-6h`,
   tokenParam: `/${PROJECT}/${stage}/github-dispatch-token`,
+  subscribersTable: `${PROJECT}-${stage}-subscribers`,
+  apiFunction: `${PROJECT}-${stage}-api`,
+  digestFunction: `${PROJECT}-${stage}-digest`,
+  digestSchedule: `${PROJECT}-${stage}-subscriptions-digest`,
+  /** Created by the stack (public URL of the site). Read by the API and digest Lambdas at runtime. */
+  siteUrlParam: `/${PROJECT}/${stage}/site-url`,
+  /** Created by the OWNER (SecureString or String, 32+ random characters). Required outside the sandbox. */
+  pepperParam: `/${PROJECT}/${stage}/subscriptions-pepper`,
+  /** Created by the OWNER. Read only when sending is enabled. */
+  whatsappTokenParam: `/${PROJECT}/${stage}/whatsapp-token`,
 });
 
 export interface SiteStackProps extends StackProps {
@@ -51,6 +80,18 @@ export interface SiteStackProps extends StackProps {
    * Only a positive number sets it.
    */
   reservedConcurrency?: number;
+  /**
+   * Real sending of e-mail and WhatsApp. OFF unless this is exactly true, in every stage. Turning it on needs the owner's
+   * approval and credentials (SES identity, WhatsApp token parameter and approved templates); IaC creates none of them.
+   */
+  sendingEnabled?: boolean;
+  /** Required with sendingEnabled: the verified SES sender address (identity created by the owner). */
+  emailFrom?: string;
+  whatsappPhoneNumberId?: string;
+  whatsappTemplateConfirm?: string;
+  whatsappTemplateDigest?: string;
+  /** Sandbox mode of the subscription API: tokens echoed, fake outbox readable. Default: preview only. Never allowed in prod. */
+  subscriptionSandbox?: boolean;
 }
 
 /** Every file under dir as a bucket key (forward slashes). */
@@ -111,6 +152,89 @@ export class SiteStack extends Stack {
       removalPolicy: removal,
     });
 
+    const subscribers = new dynamodb.Table(this, "SubscribersTable", {
+      tableName: n.subscribersTable,
+      partitionKey: { name: "pk", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "sk", type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      timeToLiveAttribute: "ttl",
+      // Point-in-time recovery stays off to keep the cost at zero; contacts are personal data and a restore
+      // would resurrect unsubscribed people. Documented in DESIGN.md.
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: false },
+      removalPolicy: removal,
+    });
+
+    const sandbox = props.subscriptionSandbox ?? !isProd;
+    if (sandbox && isProd) throw new Error("subscriptionSandbox must never be on in prod");
+    const sending = props.sendingEnabled === true;
+    if (sending && !(props.emailFrom && props.whatsappPhoneNumberId && props.whatsappTemplateConfirm && props.whatsappTemplateDigest)) {
+      throw new Error("sendingEnabled requires emailFrom, whatsappPhoneNumberId, whatsappTemplateConfirm and whatsappTemplateDigest");
+    }
+
+    // ---------- Subscriptions (API behind CloudFront, scheduled digest) ----------
+    // Failures of asynchronous digest invocations and of its schedule go to the same two dead-letter queues the
+    // pipeline uses, which are already alarmed.
+    const dlqProps: sqs.QueueProps = { retentionPeriod: Duration.days(14), enforceSSL: true, removalPolicy: removal };
+    const scheduleDlq = new sqs.Queue(this, "ScheduleDlq", dlqProps);
+    const failureDlq = new sqs.Queue(this, "LambdaFailureDlq", dlqProps);
+
+    const siteUrlParamArn = this.formatArn({ service: "ssm", resource: "parameter", resourceName: n.siteUrlParam.slice(1) });
+    const paramArn = (name: string) => this.formatArn({ service: "ssm", resource: "parameter", resourceName: name.slice(1) });
+    // Secret shared between CloudFront and the Function URL (auth NONE). A GUID that exists only in this stack's id:
+    // unguessable from outside, never in git, and it needs no Secrets Manager (cost). See DESIGN.md for the residual risk.
+    const originVerify = Fn.select(2, Fn.split("/", Aws.STACK_ID));
+    const subscriptionEnv: Record<string, string> = {
+      SUBSCRIBERS_TABLE: subscribers.tableName,
+      SITE_URL_PARAM: n.siteUrlParam,
+      SUBSCRIPTION_MODE: sandbox ? "sandbox" : "live",
+      // Real sending is a deliberate, owner-approved switch. The default is the string "false" in every stage.
+      SENDING_ENABLED: sending ? "true" : "false",
+      // Without the owner-created pepper parameter only the sandbox may run (it keeps its own pepper in the table).
+      ...(isProd || sending || !sandbox ? { PEPPER_PARAM: n.pepperParam } : {}),
+      ...(sending
+        ? {
+            EMAIL_FROM: props.emailFrom as string,
+            WHATSAPP_TOKEN_PARAM: n.whatsappTokenParam,
+            WHATSAPP_PHONE_NUMBER_ID: props.whatsappPhoneNumberId as string,
+            WHATSAPP_TEMPLATE_CONFIRM: props.whatsappTemplateConfirm as string,
+            WHATSAPP_TEMPLATE_DIGEST: props.whatsappTemplateDigest as string,
+          }
+        : {}),
+    };
+    // Contact values are never logged by the code; 14 days of retention bounds even an accidental leak.
+    const subscriptionFn = (id: string, name: string, entry: string, timeout: Duration, env: Record<string, string>) => {
+      const logGroup = new logs.LogGroup(this, `${id}Logs`, { retention: logs.RetentionDays.TWO_WEEKS, removalPolicy: RemovalPolicy.DESTROY });
+      const f = new NodejsFunction(this, id, {
+        functionName: name,
+        entry: fileURLToPath(new URL(entry, import.meta.url)),
+        handler: "handler",
+        runtime: lambda.Runtime.NODEJS_22_X,
+        architecture: lambda.Architecture.ARM_64,
+        memorySize: 256,
+        timeout,
+        logGroup,
+        bundling: { minify: true, sourceMap: false, target: "node22" },
+        environment: { ...subscriptionEnv, ...env },
+      });
+      subscribers.grantReadWriteData(f);
+      // Least privilege: only the owner-named parameters this function needs.
+      const params = [siteUrlParamArn, ...(subscriptionEnv["PEPPER_PARAM"] ? [paramArn(n.pepperParam)] : []), ...(sending ? [paramArn(n.whatsappTokenParam)] : [])];
+      f.addToRolePolicy(new iam.PolicyStatement({ actions: ["ssm:GetParameter"], resources: params }));
+      if (sending) {
+        const domain = (props.emailFrom as string).split("@")[1] ?? "";
+        f.addToRolePolicy(new iam.PolicyStatement({ actions: ["ses:SendEmail"], resources: [this.formatArn({ service: "ses", resource: "identity", resourceName: domain })] }));
+      }
+      return f;
+    };
+
+    const apiFn = subscriptionFn("SubscriptionsApi", n.apiFunction, "../../src/subscriptions/lambda-api.ts", Duration.seconds(10), { ORIGIN_VERIFY: originVerify });
+    const apiUrl = apiFn.addFunctionUrl({ authType: lambda.FunctionUrlAuthType.NONE });
+
+    const digestFn = subscriptionFn("SubscriptionsDigest", n.digestFunction, "../../src/subscriptions/lambda-digest.ts", Duration.minutes(5), { SITE_BUCKET: bucket.bucketName });
+    // The digest reads one object: the published list. Nothing else in the bucket.
+    digestFn.addToRolePolicy(new iam.PolicyStatement({ actions: ["s3:GetObject"], resources: [bucket.arnForObjects("editais.json")] }));
+    new lambda.EventInvokeConfig(this, "DigestInvokeConfig", { function: digestFn, retryAttempts: 1, onFailure: new destinations.SqsDestination(failureDlq) });
+
     // ---------- CloudFront ----------
     const securityHeaders = new cloudfront.ResponseHeadersPolicy(this, "SecurityHeaders", {
       securityHeadersBehavior: {
@@ -122,8 +246,10 @@ export class SiteStack extends Stack {
       },
     });
     const assetsCache = new cloudfront.CachePolicy(this, "AssetsCache", {
+      // minTtl 0: the origin's Cache-Control decides (no-cache for pages, a year for hashed assets). A positive minTtl
+      // would make the edge keep an HTML page for that long even though the origin says no-cache.
       defaultTtl: Duration.days(1),
-      minTtl: Duration.hours(1),
+      minTtl: Duration.seconds(0),
       maxTtl: Duration.days(365),
       enableAcceptEncodingGzip: true,
       enableAcceptEncodingBrotli: true,
@@ -138,7 +264,8 @@ export class SiteStack extends Stack {
     const origin = origins.S3BucketOrigin.withOriginAccessControl(bucket);
     // The OAC policy allows GetObject on the whole bucket. CloudFront may only read what the site needs:
     // the built web assets plus the two published data files. inbox/, versions/ and any other prefix are denied.
-    const publicKeys = [...new Set([...listKeys(props.webAssetPath), "editais.json", "meta.json"])];
+    // Hashed names are matched by pattern so assets of the previous deploy keep working for pages in flight.
+    const publicKeys = [...new Set([...listKeys(props.webAssetPath), ...WEB_CACHE_GROUPS.hashed.include, "editais.json", "meta.json"])];
     bucket.addToResourcePolicy(
       new iam.PolicyStatement({
         sid: "CloudFrontReadsOnlyPublicKeys",
@@ -156,6 +283,21 @@ export class SiteStack extends Stack {
       responseHeadersPolicy: securityHeaders,
       compress: true,
     };
+    // Same origin as the page, so the CSP keeps connect-src 'self' and there is no CORS. Never cached. Host is not
+    // forwarded (a Function URL rejects a foreign Host); the viewer address is, for per-IP rate limiting.
+    const apiRequestPolicy = new cloudfront.OriginRequestPolicy(this, "ApiOriginRequest", {
+      headerBehavior: cloudfront.OriginRequestHeaderBehavior.allowList("CloudFront-Viewer-Address", "Origin", "Content-Type"),
+      queryStringBehavior: cloudfront.OriginRequestQueryStringBehavior.all(),
+      cookieBehavior: cloudfront.OriginRequestCookieBehavior.none(),
+    });
+    const apiBehavior: cloudfront.BehaviorOptions = {
+      origin: new origins.FunctionUrlOrigin(apiUrl, { customHeaders: { "x-origin-verify": originVerify } }),
+      viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
+      allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+      cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+      originRequestPolicy: apiRequestPolicy,
+      responseHeadersPolicy: securityHeaders,
+    };
     const distribution = new cloudfront.Distribution(this, "Distribution", {
       comment: `${PROJECT} ${stage}`,
       defaultRootObject: "index.html",
@@ -169,7 +311,7 @@ export class SiteStack extends Stack {
         responseHeadersPolicy: securityHeaders,
         compress: true,
       },
-      additionalBehaviors: { "editais.json": dataBehavior, "meta.json": dataBehavior },
+      additionalBehaviors: { "editais.json": dataBehavior, "meta.json": dataBehavior, "api/*": apiBehavior },
       // With OAC a missing key answers 403. Show it as 404 and cache the error only briefly.
       errorResponses: [
         { httpStatus: 403, responseHttpStatus: 404, responsePagePath: "/index.html", ttl: Duration.seconds(10) },
@@ -177,22 +319,33 @@ export class SiteStack extends Stack {
       ],
     });
 
-    // Static assets only. Published data (editais.json, meta.json) is never part of a deploy, so a
-    // deploy cannot overwrite it; prune is off for the same reason.
-    new s3deploy.BucketDeployment(this, "WebAssets", {
-      sources: [s3deploy.Source.asset(props.webAssetPath)],
-      destinationBucket: bucket,
-      exclude: ["editais.json", "meta.json", "inbox/*", "versions/*"],
-      prune: false,
-      distribution,
-      distributionPaths: ["/*"],
+    new ssm.StringParameter(this, "SiteUrlParam", {
+      parameterName: n.siteUrlParam,
+      description: "Public URL of the site, used for the links in messages and to check the browser Origin.",
+      stringValue: `https://${distribution.distributionDomainName}`,
     });
 
-    // ---------- Pipeline ----------
-    const dlqProps: sqs.QueueProps = { retentionPeriod: Duration.days(14), enforceSSL: true, removalPolicy: removal };
-    const scheduleDlq = new sqs.Queue(this, "ScheduleDlq", dlqProps);
-    const failureDlq = new sqs.Queue(this, "LambdaFailureDlq", dlqProps);
+    // Static assets only. Published data (editais.json, meta.json) is never part of a deploy, so a
+    // deploy cannot overwrite it; prune is off for the same reason (and so older hashed assets stay for clients in flight).
+    // One deployment per cache group, because S3 object metadata (Cache-Control) is what CloudFront and browsers see.
+    // Order matters: hashed assets and icons first, the pages that reference them last, then the invalidation.
+    const dataExcludes = ["editais.json", "meta.json", "inbox/*", "versions/*"];
+    const deployGroup = (id: string, group: WebCacheGroup, extra: Partial<s3deploy.BucketDeploymentProps> = {}) =>
+      new s3deploy.BucketDeployment(this, id, {
+        sources: [s3deploy.Source.asset(props.webAssetPath)],
+        destinationBucket: bucket,
+        exclude: [...dataExcludes, "*"],
+        include: [...group.include],
+        cacheControl: [s3deploy.CacheControl.fromString(group.cacheControl)],
+        prune: false,
+        ...extra,
+      });
+    const hashed = deployGroup("WebAssets", WEB_CACHE_GROUPS.hashed);
+    const icons = deployGroup("WebIcons", WEB_CACHE_GROUPS.icons);
+    const pages = deployGroup("WebPages", WEB_CACHE_GROUPS.pages, { distribution, distributionPaths: ["/*"] });
+    pages.node.addDependency(hashed, icons);
 
+    // ---------- Pipeline ----------
     const dispatch = props.headlessDispatch ?? isProd;
     const logGroup = new logs.LogGroup(this, "PipelineLogs", {
       retention: logs.RetentionDays.TWO_WEEKS,
@@ -267,6 +420,23 @@ export class SiteStack extends Stack {
       },
     });
 
+    digestFn.grantInvoke(schedulerRole);
+    // 30 minutes after each 6-hourly pipeline slot, so a digest sees what the run just published. The pipeline schedule is untouched.
+    new scheduler.CfnSchedule(this, "SubscriptionsDigestSchedule", {
+      name: n.digestSchedule,
+      description: "Sends the subscription digests (messages go to the FakeSender unless sending is enabled)",
+      scheduleExpression: "cron(30 */6 * * ? *)",
+      flexibleTimeWindow: { mode: "OFF" },
+      state: "ENABLED",
+      target: {
+        arn: digestFn.functionArn,
+        roleArn: schedulerRole.roleArn,
+        input: JSON.stringify({ mode: "digest" }),
+        retryPolicy: { maximumRetryAttempts: 2, maximumEventAgeInSeconds: 3600 },
+        deadLetterConfig: { arn: scheduleDlq.queueArn },
+      },
+    });
+
     // ---------- Alerts ----------
     const topic = new sns.Topic(this, "AlertTopic", { enforceSSL: true });
     if (props.alertEmail) topic.addSubscription(new subs.EmailSubscription(props.alertEmail));
@@ -297,6 +467,18 @@ export class SiteStack extends Stack {
         alarmDescription: "The pipeline Lambda reported an error.",
       }),
     );
+    for (const [id, f, what] of [["ApiErrors", apiFn, "The subscriptions API Lambda reported an error."], ["DigestErrors", digestFn, "The subscriptions digest Lambda reported an error."]] as const) {
+      alarmOf(
+        new cw.Alarm(this, id, {
+          metric: f.metricErrors({ period: Duration.hours(1), statistic: "Sum" }),
+          threshold: 1,
+          evaluationPeriods: 1,
+          comparisonOperator: cw.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+          treatMissingData: cw.TreatMissingData.NOT_BREACHING,
+          alarmDescription: what,
+        }),
+      );
+    }
     // The Lambda logs one PublishSuccess datapoint (embedded metric format) per published run.
     // Missing data counts as breaching, so silence for 13 hours (two missed 6-hour runs) alarms.
     alarmOf(
@@ -332,6 +514,9 @@ export class SiteStack extends Stack {
     new CfnOutput(this, "SiteUrl", { value: `https://${distribution.distributionDomainName}` });
     new CfnOutput(this, "SiteBucketName", { value: bucket.bucketName });
     new CfnOutput(this, "PipelineFunctionName", { value: fn.functionName });
+    new CfnOutput(this, "SubscriptionsApiFunctionName", { value: apiFn.functionName });
+    new CfnOutput(this, "SubscriptionsDigestFunctionName", { value: digestFn.functionName });
+    new CfnOutput(this, "SubscribersTableName", { value: subscribers.tableName });
     new CfnOutput(this, "DispatchTokenParameterName", { value: n.tokenParam });
   }
 }

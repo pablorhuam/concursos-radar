@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { editalSchema, extracaoSchema } from "../../src/core/schema.js";
 import { buildSampleData } from "../../scripts/build-sample-data.js";
-import { LoadError, applyFilters, buildQuery, careerCounts, loadData, parseEditaisFile, parseQuery, recentSorted } from "../../web/data.js";
+import { EMPTY_FILTERS, LoadError, applyFilters, buildQuery, careerCounts, loadData, parseEditaisFile, parseQuery, recentSorted } from "../../web/data.js";
 
 /** Contract: the client must read exactly what the pipeline publishes (JSON round trip of real output). */
 const now = new Date("2025-06-10T15:00:00Z");
@@ -48,9 +50,46 @@ describe("web data contract", () => {
     const recent = recentSorted(parseEditaisFile(published).editais, now);
     expect(recent.length).toBe(editais.length);
     const f = parseQuery("?carreira=saude,juridica,nope&uf=sp&esfera=x");
-    expect(f).toEqual({ carreiras: ["saude", "juridica"], uf: "SP", esfera: "" });
+    expect(f).toEqual({ ...EMPTY_FILTERS, carreiras: ["saude", "juridica"], uf: "SP" });
     expect(buildQuery(f)).toBe("?carreira=saude,juridica&uf=SP");
-    expect(applyFilters(recent, { carreiras: ["saude"], uf: "", esfera: "" }).length).toBeGreaterThan(0);
-    expect(careerCounts(recent, { carreiras: [], uf: "ZZ", esfera: "" })).toEqual({});
+    expect(applyFilters(recent, { ...EMPTY_FILTERS, carreiras: ["saude"] }).length).toBeGreaterThan(0);
+    expect(careerCounts(recent, { ...EMPTY_FILTERS, uf: "ZZ" })).toEqual({});
+  });
+});
+
+/**
+ * Contract with data already published before extraction existed: the CURRENT format ({editais:[...]} written by
+ * the pipeline at feat/mvp 47eb687, see test/fixtures/previous) and the legacy bare array must parse with the new
+ * schema and keep rendering. Shift-left check: it fails if `extracao` (or any new field) becomes required.
+ */
+describe("contract: data published before extraction existed", () => {
+  const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../fixtures/previous/${name}`, import.meta.url), "utf8"));
+  const current = fixture("editais-current-format.json");
+  const legacy = fixture("editais-legacy-array.json");
+
+  it("the current {editais:[...]} format parses completely and no item has extraction fields", () => {
+    const out = parseEditaisFile(current);
+    expect(out.editais).toHaveLength(current.editais.length);
+    expect(out.editais.length).toBeGreaterThan(0);
+    for (const e of out.editais) for (const k of ["extracao", "extracaoStatus", "extraidoEm", "modelo"]) expect(e, k).not.toHaveProperty(k);
+  });
+
+  it("the legacy bare array still parses (its one invalid item is skipped and counted)", () => {
+    const out = parseEditaisFile(legacy);
+    expect(out.editais.map((e) => e.id)).toEqual(["legacy-1"]);
+  });
+
+  it("old items are recent-sorted and filterable like before", () => {
+    const list = recentSorted(parseEditaisFile(current).editais, new Date("2025-06-15T15:00:00Z"));
+    expect(list.length).toBe(current.editais.length);
+    expect(applyFilters(list, { ...EMPTY_FILTERS, uf: "DF" }).length).toBeGreaterThan(0);
+  });
+
+  it("RED/GREEN: the same fixture fails a schema where extracao is required, so the check detects that regression", () => {
+    const strict = editalSchema.extend({ extracao: extracaoSchema });
+    expect(editalSchema.safeParse(current.editais[0]).success).toBe(true);
+    expect(strict.safeParse(current.editais[0]).success).toBe(false);
+    const strictStatus = editalSchema.extend({ extracaoStatus: editalSchema.shape.extracaoStatus.unwrap() });
+    expect(strictStatus.safeParse(legacy[0]).success).toBe(false);
   });
 });

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#f4f6f2">
+  <meta name="color-scheme" content="light">
+  <title>Privacidade | Concursos abertos</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <!--
+    Texto escrito a partir do plano de LGPD da assinatura e dos números de retenção do backend (src/core/subscription.ts,
+    src/subscriptions). docs/LGPD.md deve ficar consistente com esta página; se um número
+    mudar no código, mude aqui e em docs/LGPD.md. Versão do texto de consentimento: 2026-01.
+  -->
+</head>
+<body class="doc">
+  <header class="top">
+    <h1>Privacidade</h1>
+    <p class="sub">Assinatura de concursos por e-mail ou WhatsApp. Texto de consentimento, versão 2026-01</p>
+  </header>
+
+  <main id="conteudo">
+    <p><a class="btn btn-quiet" href="./">Voltar aos concursos</a></p>
+
+    <h2>Resumo</h2>
+    <p>Para receber os concursos, você informa um e-mail ou um número de WhatsApp. Usamos esse contato apenas para enviar os concursos que combinam com os filtros que você escolheu, na frequência escolhida. Você cancela quando quiser, com um toque, e o contato é apagado.</p>
+    <p>Navegar pela lista de concursos não exige cadastro e não grava dados pessoais.</p>
+
+    <h2>Estado atual do envio</h2>
+    <p>Enquanto o envio real estiver desligado, o site não coleta contatos fora do ambiente de teste e nenhuma mensagem real é enviada. No ambiente de teste, os contatos são fictícios e as mensagens aparecem na tela.</p>
+
+    <h2>Quais dados</h2>
+    <ul>
+      <li>O contato escolhido (e-mail ou número de WhatsApp), enquanto a assinatura estiver pendente ou ativa.</li>
+      <li>A frequência e os filtros da assinatura (carreira, nível, estado, esfera, cidade, órgão, escolaridade, cargo).</li>
+      <li>A data da sua autorização e a versão do texto que você viu.</li>
+      <li>Para limitar abuso, contadores temporários ligados a uma versão embaralhada (hash) do endereço de rede, apagados em até 2 dias. O endereço em si não é guardado.</li>
+    </ul>
+    <p>Não pedimos nome, não guardamos o endereço de rede junto da autorização e não usamos o contato para outra finalidade.</p>
+
+    <h2>Finalidade e base legal</h2>
+    <p>Finalidade única: enviar os concursos abertos que combinam com os filtros da assinatura. Base legal: consentimento (LGPD, art. 7º, I), dado por você ao marcar a caixa de autorização, que vem desmarcada. Nada é enviado antes de você confirmar o link que mandamos para o contato.</p>
+
+    <h2>Quanto tempo guardamos</h2>
+    <ul>
+      <li>Cadastro não confirmado: expira em 48 horas e é apagado em seguida.</li>
+      <li>Assinatura ativa: até você cancelar.</li>
+      <li>Depois de cancelar: o contato é apagado na hora. Um registro sem o contato fica por 30 dias, só para que um segundo clique em cancelar responda corretamente.</li>
+      <li>Para não voltar a enviar para quem cancelou, guardamos apenas uma marca irreversível (hash) do contato, sem prazo. Ela não permite ler o contato.</li>
+      <li>Mensagens de teste exibidas na tela do ambiente de teste: 7 dias.</li>
+    </ul>
+
+    <h2>Cancelar e seus direitos</h2>
+    <p>Toda mensagem traz um link para cancelar (um toque) e outro para gerenciar a assinatura. Pela página de gerenciamento você pode:</p>
+    <ul>
+      <li>ver o que está cadastrado (o contato aparece parcialmente oculto);</li>
+      <li>corrigir ou trocar o contato, que só passa a valer depois de confirmado;</li>
+      <li>mudar a frequência e os filtros;</li>
+      <li>cancelar a assinatura, o que apaga o contato e revoga o consentimento.</li>
+    </ul>
+    <p>Pela LGPD (art. 18) você também pode pedir confirmação do tratamento, acesso, correção, eliminação, informação sobre compartilhamento e a revogação do consentimento. Os controles acima atendem esses pedidos para os dados desta assinatura. Você pode ainda reclamar à Autoridade Nacional de Proteção de Dados (ANPD).</p>
+
+    <h2>Com quem os dados passam</h2>
+    <p>O site e os dados ficam na Amazon Web Services. Quando o envio real for ligado, o e-mail sai pelo Amazon SES e as mensagens de WhatsApp pela plataforma oficial WhatsApp Business (Meta); cada um recebe apenas o contato e o texto da mensagem. Esses provedores ainda não são usados. Não vendemos nem cedemos os dados para publicidade.</p>
+
+    <h2>Segurança</h2>
+    <ul>
+      <li>Toda a comunicação usa HTTPS e o cadastro só aceita pedidos do próprio site.</li>
+      <li>O contato nunca é gravado em registros técnicos (logs) e só aparece mascarado nas telas.</li>
+      <li>Os links de confirmação e de gerenciamento usam chaves aleatórias; o de confirmação vale 48 horas e só funciona uma vez.</li>
+      <li>Os dados ficam criptografados em repouso pela AWS e o acesso é limitado ao necessário.</li>
+    </ul>
+
+    <h2>Responsável e mudanças</h2>
+    <p>O responsável pelo tratamento é o dono deste site. O e-mail para pedidos dos titulares será publicado nesta página antes de o envio real ser ligado; enquanto isso, abra um pedido nas issues do repositório pablorhuam/concursos-radar, no GitHub. Se o texto de autorização mudar de sentido, a versão muda e você precisa autorizar de novo.</p>
+    <p><a class="btn btn-quiet" href="./#/assinar">Assinar por e-mail ou WhatsApp</a></p>
+  </main>
+</body>
+</html>

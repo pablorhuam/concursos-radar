@@ -1,9 +1,12 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { Recorder } from "../e2e/fixtures/test.js";
 
 const base = process.env["PREVIEW_URL"] ?? "";
 const expectSample = process.env["EXPECT_SAMPLE"] === "true";
+/** Short sha of the build that must be live. CI sets it from the deployed commit; locally it is HEAD. */
+const expectedBuild = process.env["EXPECTED_BUILD"] ?? execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
 
 // Outside CI an unset URL skips; in CI (or with a wrong URL) the test fails instead of passing silently.
 test.skip(base === "" && !process.env["CI"], "PREVIEW_URL is not set");
@@ -60,6 +63,52 @@ test("preview serves the page, the data files and security headers without conso
   }
 });
 
+// Owner-reported (twice): the browser kept running an old app.js after a deploy. The smoke used to open a brand new
+// browser each time and never looked at which build or which cache headers the URL served, so it could not see it.
+test("preview serves THIS build, with headers that stop a browser from reusing an old app.js", async ({ request, browser }) => {
+  expect(base).toMatch(/^https:\/\/[a-z0-9.-]+\.cloudfront\.net\/?$/);
+  expect(expectedBuild, "EXPECTED_BUILD must be the short sha of the deployed commit").toMatch(/^[0-9a-f]{7,40}$/);
+
+  const index = await request.get("/", { headers: { "cache-control": "no-cache" } });
+  expect(index.status(), "GET / status").toBe(200);
+  expect(index.headers()["cache-control"], `GET ${base} cache-control`).toBe("no-cache");
+  expect(index.headers()["etag"], `GET ${base} etag`).toBeTruthy();
+  const html = await index.text();
+  expect(html.match(/<meta name="build" content="([^"]+)">/)?.[1], "build id in the served HTML").toBe(expectedBuild);
+
+  const jsName = html.match(/<script type="module" src="([^"]+)">/)?.[1] ?? "";
+  const cssName = html.match(/<link rel="stylesheet" href="([^"]+)">/)?.[1] ?? "";
+  expect(jsName, "the HTML must reference a content-hashed JS").toMatch(/^app\.[0-9a-f]{10}\.js$/);
+  expect(cssName, "the HTML must reference a content-hashed CSS").toMatch(/^styles\.[0-9a-f]{10}\.css$/);
+  for (const name of [jsName, cssName]) {
+    const res = await request.get(`/${name}`);
+    expect(res.status(), `GET /${name} status`).toBe(200);
+    expect(res.headers()["cache-control"], `GET /${name} cache-control`).toBe("public, max-age=31536000, immutable");
+    if (name === jsName) expect(await res.text(), `GET /${name} must carry this build id`).toContain(expectedBuild);
+  }
+  const data = await request.get("/editais.json");
+  expect(data.headers()["cache-control"], "GET /editais.json cache-control").toMatch(/max-age=(\d{1,3})\b/);
+  for (const shim of ["/app.js", "/styles.css", "/privacidade.html"]) {
+    const res = await request.get(shim);
+    expect(res.headers()["cache-control"], `GET ${shim} cache-control`).toBe("no-cache");
+  }
+
+  // Fresh context, then a second visit in the same context (what a returning visitor does, with the browser cache on).
+  const ctx = await browser.newContext({ locale: "pt-BR" });
+  try {
+    const page = await ctx.newPage();
+    for (const visit of ["first visit", "second visit (browser cache warm)"]) {
+      await page.goto("/");
+      await expect(page.locator("#lista > li.card").first(), visit).toBeVisible();
+      expect(await page.locator("html").getAttribute("data-build"), `${visit}: build id the browser runs`).toBe(expectedBuild);
+      expect(await page.locator('meta[name="build"]').getAttribute("content"), `${visit}: build id in the page`).toBe(expectedBuild);
+      await page.waitForLoadState("networkidle");
+    }
+  } finally {
+    await ctx.close();
+  }
+});
+
 // Screenshots of the deployed preview (folder is gitignored): desktop and iPhone viewport projects.
 test("preview screenshot", async ({ page }, info) => {
   expect(base).toMatch(/^https:\/\/[a-z0-9.-]+\.cloudfront\.net\/?$/);
@@ -69,4 +118,136 @@ test("preview screenshot", async ({ page }, info) => {
   await page.waitForLoadState("networkidle");
   await page.waitForTimeout(300);
   await page.screenshot({ path: `preview-screenshots/${info.project.name}.png`, fullPage: false });
+});
+
+// ---------- filters, edital fields and the subscription flow against the public URL ----------
+// Written in FEAT-005, first run in FEAT-007. The preview is SANDBOX with the FakeSender: nothing is delivered.
+// Contacts are reserved/fake (example.invalid, +1555555xxxx). The flow refuses to run unless /api/status says sandbox:true.
+
+const rnd = () => Math.random().toString(36).slice(2, 8);
+
+test("preview: filters combined with the URL and the five edital fields (with the honest 'Não extraído')", async ({ page }) => {
+  expect(base).toMatch(/^https:\/\/[a-z0-9.-]+\.cloudfront\.net\/?$/);
+  const rec = new Recorder(page, new URL(base).origin);
+  await page.goto("/");
+  await expect(page.locator("#lista > li.card").first()).toBeVisible();
+  const all = await page.locator("#lista > li.card").count();
+  await page.waitForLoadState("networkidle"); // a navigation mid-load would abort requests and look like a network error
+  await page.goto("/?nivel=superior&uf=DF");
+  await expect(page.locator("#count")).toContainText(/concurso/);
+  const some = await page.locator("#lista > li.card").count();
+  expect(some, "filters narrow or keep the list").toBeLessThanOrEqual(all);
+  // The app writes its own canonical parameter order; compare the parameters, not their order.
+  expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({ nivel: "superior", uf: "DF" });
+  await page.waitForLoadState("networkidle");
+  await page.reload();
+  await expect(page.locator("#count")).toContainText(/concurso/);
+  expect(Object.fromEntries(new URL(page.url()).searchParams), "filters survive a reload").toEqual({ nivel: "superior", uf: "DF" });
+  await page.waitForLoadState("networkidle");
+  await page.goto("/");
+  const first = page.locator("#lista > li.card").first();
+  for (const rotulo of ["Inscrições", "Prova", "Taxa", "Isenção", "Remuneração"]) {
+    await expect(first.locator("dt", { hasText: rotulo }).first(), `field ${rotulo}`).toBeVisible();
+  }
+  const text = await page.locator("#lista").innerText();
+  expect(text, "a field is either a value or an honest state").toMatch(/Não extraído|Extração em andamento|R\$|\d{2}\/\d{2}/);
+  await page.waitForLoadState("networkidle");
+  console.log(rec.lines.join("\n"));
+  expect(rec.problems, rec.problems.join("\n")).toEqual([]);
+});
+
+// Owner-reported bug: the official-edital link showed twice in every card but the first.
+// Fresh browser context per path (no cache from an earlier visit). Counts are logged with the URL they come from.
+test("preview: exactly one official-edital link per card, with and without filters", async ({ browser }) => {
+  expect(base).toMatch(/^https:\/\/[a-z0-9.-]+\.cloudfront\.net\/?$/);
+  for (const path of ["/", "/?nivel=superior&uf=DF", "/?carreira=saude"]) {
+    const ctx = await browser.newContext({ locale: "pt-BR" });
+    try {
+      const page = await ctx.newPage();
+      const bad: string[] = [];
+      page.on("response", (r) => {
+        if (r.status() >= 400) bad.push(`${r.request().method()} ${r.url()} ${r.status()}`);
+      });
+      await page.goto(path);
+      const cards = page.locator("#lista > li.card");
+      const empty = path !== "/" && (await page.locator("#lista > li.card").count()) === 0;
+      if (!empty) await expect(cards.first()).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      const seen = await cards.evaluateAll((nodes) =>
+        nodes.map((n) => ({
+          orgao: n.querySelector("h3.orgao")?.textContent ?? "?",
+          n: [...n.querySelectorAll("a")].filter((a) => /edital oficial/i.test(a.textContent ?? "")).length,
+        })),
+      );
+      const total = await page.getByRole("link", { name: /Ver edital oficial/ }).count();
+      const old = await page.getByRole("link", { name: /Ver no edital oficial/ }).count();
+      console.log(`${base}${path}: cards=${seen.length} "Ver edital oficial"=${total} "Ver no edital oficial"=${old}`);
+      if (path === "/") expect(seen.length, `${path}: cards rendered`).toBeGreaterThan(0);
+      expect(old, `${path}: links 'Ver no edital oficial' (the duplicated old text)`).toBe(0);
+      expect(total, `${path}: 'Ver edital oficial' links must equal cards`).toBe(seen.length);
+      expect(seen.filter((c) => c.n !== 1).map((c) => `${c.orgao}: ${c.n}`), `${path}: links de edital oficial por card (${seen.map((c) => `${c.orgao}=${c.n}`).join(" | ")})`).toEqual([]);
+      for (let i = 0; i < seen.length; i++) {
+        const link = cards.nth(i).getByRole("link", { name: /edital oficial/i });
+        await expect(link, `${path}: card ${i + 1} link`).toHaveCount(1);
+        await expect(link).toHaveAttribute("target", "_blank");
+        await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+        await expect(link).toHaveAccessibleName(/abre em nova aba/);
+      }
+      expect(bad, `${path}: responses >= 400`).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  }
+});
+
+test("preview: subscription flow in sandbox through the real /api/* (nothing is delivered)", async ({ page, request }, info) => {
+  expect(base).toMatch(/^https:\/\/[a-z0-9.-]+\.cloudfront\.net\/?$/);
+  // Guard: never run the flow against anything that could send for real.
+  const st = await request.get("/api/status");
+  expect(st.status(), "GET /api/status").toBe(200);
+  const status = (await st.json()) as { sandbox?: boolean; sendingEnabled?: boolean };
+  expect(status.sandbox, "REFUSING to subscribe: /api/status is not sandbox, a real message could be sent").toBe(true);
+
+  const rec = new Recorder(page, new URL(base).origin);
+  await page.goto("/?uf=DF");
+  await page.locator("a[href='#/assinar']:visible").first().click();
+  const h2 = page.locator("#assinatura h2");
+  await expect(h2).toHaveText("Receber concursos por e-mail ou WhatsApp");
+  await expect(page.locator("#sandbox-aviso")).toHaveText("Modo de teste: nenhuma mensagem real é enviada");
+  await page.locator('input[name="contato"]').fill(`teste+${rnd()}@example.invalid`);
+  await page.getByLabel("Concordo").check();
+  await page.getByRole("button", { name: "Receber concursos", exact: true }).click();
+  await expect(h2).toHaveText("Falta confirmar: enviamos um link");
+  await expect(page.locator("#outbox .msg")).toHaveCount(1);
+  await page.getByRole("link", { name: "Abrir link de confirmação" }).click();
+  await expect(h2).toHaveText("Assinatura confirmada");
+  expect(page.url(), "token must leave the address bar").toMatch(/#\/assinatura\/confirmar$/);
+  await page.getByRole("link", { name: "Gerenciar assinatura" }).click();
+  await expect(page.locator(".manage-dl")).toContainText("Estado: DF");
+  await page.locator("#cancelar-assinatura").click();
+  await page.locator("#cancelar-sim").click();
+  await expect(h2).toHaveText("Assinatura cancelada");
+
+  // WhatsApp with a fake +1555555xxxx number.
+  await page.waitForLoadState("networkidle");
+  await page.goto("/#/assinar");
+  await page.waitForLoadState("networkidle");
+  await page.reload();
+  await page.locator("#assinatura label", { hasText: /^WhatsApp$/ }).click();
+  await page.locator('input[name="contato"]').fill("+15555550123");
+  await page.getByLabel("Concordo").check();
+  await page.getByRole("button", { name: "Receber concursos", exact: true }).click();
+  await expect(h2).toHaveText("Falta confirmar: enviamos um link");
+
+  await page.waitForLoadState("networkidle");
+  await info.attach("network-console.log", { body: rec.lines.join("\n"), contentType: "text/plain" });
+  console.log(rec.lines.join("\n"));
+  expect(rec.problems, rec.problems.join("\n")).toEqual([]);
+  for (const re of [/^GET \S+\/api\/status 200$/, /^POST \S+\/api\/subscribe 202$/, /^POST \S+\/api\/confirm 200$/, /^GET \S+\/api\/manage\?token=\S+ 200$/, /^POST \S+\/api\/unsubscribe 200$/]) {
+    expect(rec.has(re), `request ${re}`).toBe(true);
+  }
+  for (const icon of ["/favicon.svg", "/apple-touch-icon.png", "/privacidade.html"]) {
+    const r = await request.get(icon);
+    expect(r.status(), `GET ${icon}`).toBe(200);
+  }
 });

@@ -17,6 +17,21 @@ describe("docs/RUNBOOK.md matches the code", () => {
     }
   });
 
+  it("lists the subscription resource names, the repository variables and the real-sending gate by name only", () => {
+    for (const stage of ["preview", "prod"] as const) {
+      const n = names(stage);
+      const generic = (s: string) => s.replace(`-${stage}-`, "-<stage>-").replace(`/${stage}/`, "/<stage>/");
+      for (const v of [n.subscribersTable, n.apiFunction, n.digestFunction, n.digestSchedule, n.pepperParam, n.whatsappTokenParam, n.siteUrlParam]) {
+        expect(runbook.includes(v) || runbook.includes(generic(v)), v).toBe(true);
+      }
+    }
+    for (const v of ["SITE_URL", "KIRO_EXTRACT_MODEL", "KIRO_EXTRACT_FALLBACK_MODEL", "PRIVACY_CONTACT_EMAIL", "SENDING_ENABLED", "sendingEnabled", "emailFrom", "whatsappPhoneNumberId", "whatsappTemplateConfirm", "whatsappTemplateDigest", "SES_CONFIGURATION_SET"]) {
+      expect(runbook, v).toContain(v);
+    }
+    expect(runbook).toMatch(/aprovação escrita do dono/);
+    expect(runbook).toMatch(/inferidos/);
+  });
+
   it("has no em dashes and no 12-digit ids", () => {
     expect(runbook).not.toContain("\u2014");
     expect(runbook).not.toMatch(/(?<!\d)\d{12}(?!\d)/);

@@ -1,10 +1,12 @@
 # SECURITY.md
 
 > Decisões aprovadas pelo dono em 2026-12-27.
+>
+> Superfícies de assinatura e extração: decididas em 2026-12-28 pelo agente a partir do pedido do dono; o dono confirma na revisão do PR.
 
 ## Autenticação e autorização
 
-A página é pública e somente leitura (D8). Não há login nem escrita pelo público. O bucket S3 bloqueia todo acesso público e só o CloudFront lê, por OAC, e só os arquivos da página mais `editais.json` e `meta.json`: uma negação explícita na política do bucket (`NotResource`) cobre `inbox/`, `versions/` e qualquer outro prefixo (teste em `test/infra/infra.test.ts`). A Lambda do pipeline lê, grava e apaga apenas as chaves que usa (`editais.json`, `meta.json`, `versions/*`, `inbox/*`), sem ação com curinga.
+A lista é pública e somente leitura (D8). Não há login. A escrita pelo público é só a assinatura em `/api/*` (cadastro, confirmação, gestão, cancelamento), sem conta: quem tem o link com a chave aleatória da mensagem gerencia aquela assinatura, e ninguém mais. O bucket S3 bloqueia todo acesso público e só o CloudFront lê, por OAC, e só os arquivos da página mais `editais.json` e `meta.json`: uma negação explícita na política do bucket (`NotResource`) cobre `inbox/`, `versions/` e qualquer outro prefixo (teste em `test/infra/infra.test.ts`). A Lambda do pipeline lê, grava e apaga apenas as chaves que usa (`editais.json`, `meta.json`, `versions/*`, `inbox/*`), sem ação com curinga.
 
 O deploy de preview usa OIDC do GitHub com a role `concursos-radar-github-preview-deploy`. A confiança vale só para branches `feat/*` e pull requests deste repositório; PRs de fork não recebem token OIDC e o workflow também os ignora. A coleta usa a role `concursos-radar-github-collect`, confiável só para `main`, que só grava em `inbox/` do bucket de produção e invoca a Lambda de produção. O provedor OIDC da conta é reutilizado, não recriado.
 
@@ -20,6 +22,11 @@ Somente nomes, nunca valores.
 | `AWS_PREVIEW_ROLE_ARN` | Variável do GitHub Actions | Role do deploy de preview |
 | `AWS_COLLECT_ROLE_ARN` | Variável do GitHub Actions | Role da coleta |
 | `/concursos-radar/prod/github-dispatch-token` | Parâmetro SSM SecureString | Token fino de dispatch lido pela Lambda; a IaC nunca cria nem guarda o valor |
+| `/concursos-radar/prod/subscriptions-pepper` | Parâmetro SSM SecureString, criado pelo dono | Segredo (32 caracteres aleatórios ou mais) para HMAC de contatos e tokens de gestão; obrigatório em produção |
+| `/concursos-radar/<stage>/whatsapp-token` | Parâmetro SSM SecureString, criado pelo dono | Token da API do WhatsApp; só lido com o envio ligado |
+| `/concursos-radar/<stage>/site-url` | Parâmetro SSM String, criado pela stack | URL pública do site (não é segredo) |
+| `SENDING_ENABLED` | Variável de ambiente da Lambda (contexto do CDK) | `false` em todos os ambientes; só o valor literal `true` liga o envio |
+| `SITE_URL`, `KIRO_EXTRACT_MODEL`, `KIRO_EXTRACT_FALLBACK_MODEL`, `PRIVACY_CONTACT_EMAIL` | Variáveis do repositório (não são segredos) | URL pública, ids de modelo e contato do titular; ver `docs/RUNBOOK.md` |
 
 O repositório não contém id de conta, ARN com conta ou token. `npm run scan:secrets` e a checagem de números de 12 dígitos rodam na CI e na sessão.
 
@@ -38,12 +45,32 @@ O repositório não contém id de conta, ARN com conta ou token. `npm run scan:s
 | Links para editais | Só https em domínios da allowlist, `rel` seguro |
 | Dispatch para o GitHub | Token por nome de parâmetro SSM, permissão de leitura só nesse nome |
 
+## Assinatura e extração: ameaças e mitigações
+
+| Ameaça | Mitigação |
+|---|---|
+| Abuso e inundação de cadastros | 5 cadastros por hora por IP (guardado só como hash), 500 por hora no total, 3 mensagens de confirmação por contato por dia; corpo de até 4096 bytes; campos desconhecidos rejeitados. Sem WAF (proibido pela regra de custo): um ataque distribuído é limitado pelo teto global de 500 por hora, que também pode barrar usuários reais durante o ataque (aceito e documentado) |
+| Enumeração de contatos | Resposta 202 idêntica para contato novo, pendente, ativo ou suprimido; erros de token sempre `token_invalido`. Resíduo: a diferença de tempo entre enviar e não enviar não é mitigada |
+| Roubo ou adivinhação de token | Confirmação: 256 bits aleatórios, só o SHA-256 é guardado, vale 48 horas e uma vez. Gestão: `<id>.<HMAC>` com pepper em SSM, sem armazenar, revogável ao subir `tokenVersion`. O token sai da barra de endereço depois de lido e não vai para log |
+| Injeção de cabeçalho ou linha em e-mail e mensagens (CRLF) | Contato normalizado e validado: e-mail ASCII sem controle, telefone E.164; caracteres de controle e unicode rejeitados antes de qualquer modelo de mensagem |
+| Cancelamento por verificador de links | `GET /api/unsubscribe` é 405; só POST cancela, inclusive o formato RFC 8058 |
+| CSRF e uso por outros sites | Mesma origem, sem CORS, `Origin` do POST precisa ser o do site, `Content-Type` JSON obrigatório |
+| Contorno do CloudFront pela Function URL | Cabeçalho `x-origin-verify` conferido em tempo constante, falha fechada; a Lambda repete toda validação e todo limite. Risco residual descrito em `DESIGN.md` |
+| SSRF no download de edital | Script sem modelo e sem segredos: apenas https, host da allowlist verificado em cada redirecionamento, `robots.txt` respeitado, 30 s, 15 MB, só PDF ou HTML |
+| Injeção de prompt no texto do edital | O modelo roda com `--trust-tools=` vazio (nenhuma ferramenta), o texto entra por stdin como dado não confiável, a saída passa por zod, plausibilidade e conferência do trecho no texto; prosa do modelo nunca é gravada |
+| Dados pessoais em repouso e em log | Contato só enquanto pendente ou ativo e apagado ao cancelar; sem IP de consentimento; supressão guarda só hash; nenhum contato em log (teste vermelho e verde que falha quando um log vaza o contato); telas só mostram o contato mascarado; criptografia em repouso padrão da AWS |
+| Privilégio excessivo | A API e o resumo só leem e escrevem a tabela de assinantes; a role do pipeline não alcança essa tabela; sem `Resource *` nem ação com curinga (testes em `test/infra/subscriptions-infra.test.ts`); `ses:SendEmail` só com o envio ligado e só na identidade do remetente |
+| Rotas de teste em produção | `SUBSCRIPTION_MODE=sandbox` é recusado pelo CDK em produção; `/api/sandbox/outbox` responde 404 fora do modo de teste; tokens só aparecem na resposta em modo de teste |
+| Envio real sem aprovação | `SENDING_ENABLED` é `false` por padrão e a fábrica de remetentes devolve o `FakeSender` salvo o valor literal `true` com configuração completa (teste vermelho e verde); com o envio desligado fora do teste o cadastro responde 503 e não guarda nada |
+
 ## Regras para agentes
 
 - Nunca commitar segredos.
 - Perguntar ao dono antes de mudar autenticação, permissões ou produção.
 - Sinalizar qualquer conflito com este documento em vez de contorná-lo.
 - Produção só é implantada manualmente pelo dono (ver `docs/RUNBOOK.md`).
+- Nunca enviar mensagem real, nem para teste, nem para endereço ou número do dono, sem aprovação explícita do dono. Testes e o preview usam o `FakeSender` e contatos fictícios (`example.invalid`, número `+15555550123`).
+- Nunca escrever valor de segredo, id de conta ou ARN com conta; só nomes.
 
 ## Limitações conhecidas e mitigações
 
@@ -56,3 +83,7 @@ O repositório não contém id de conta, ARN com conta ou token. `npm run scan:s
 | A coleta headless também precisa da chave do Kiro no ambiente do modelo | Sem credenciais AWS nem token OIDC nesse passo; a saída é tratada como dado não confiável |
 | Itens da lista publicada vêm só do que o pipeline gravou; a página tolera um item inválido | A página ignora o item e mostra a contagem de ignorados; se todos forem inválidos, mostra erro |
 | Sem varredura de dependências automatizada além do `npm audit` manual | Rotina de manutenção recomendada, um PR por vez |
+| O contato fica legível na tabela enquanto a assinatura está pendente ou ativa | É necessário para enviar; criptografia em repouso da AWS, acesso mínimo por IAM, contato nunca em log e apagado ao cancelar |
+| Sem WAF, um ataque distribuído de cadastros pode esgotar o teto global de 500 por hora | O teto limita o dano e o custo; durante o ataque, usuários reais podem ver `muitas_tentativas`; o alarme de erros da Lambda avisa |
+| O segredo de origem (`x-origin-verify`) não tem rotação prática | O valor não protege dados por si só (a Lambda valida tudo); rotação fica para um parâmetro SSM do dono, se o risco for considerado relevante |
+| A extração com modelo real e o envio real não foram exercitados | Testes com falsos, envio desligado por padrão e passos de ativação com aprovação do dono em `docs/RUNBOOK.md` |

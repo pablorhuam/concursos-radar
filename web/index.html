@@ -28,9 +28,19 @@
     <section id="filtros" class="filters" aria-labelledby="filtros-titulo">
       <h2 id="filtros-titulo">Filtros</h2>
 
+      <div class="field field-first">
+        <label for="cargo">Cargo</label>
+        <input id="cargo" type="search" autocomplete="off" autocapitalize="none" enterkeyhint="search" maxlength="120" placeholder="Analista, professor">
+      </div>
+
       <div role="group" aria-labelledby="carreira-titulo" class="group">
         <h3 id="carreira-titulo" class="group-title">Carreira</h3>
         <div id="chips" class="chips"></div>
+      </div>
+
+      <div role="group" aria-labelledby="nivel-titulo" class="group">
+        <h3 id="nivel-titulo" class="group-title">Nível</h3>
+        <div id="niveis" class="chips"></div>
       </div>
 
       <div class="selects">
@@ -46,6 +56,18 @@
             <option value="estadual">Estadual</option>
             <option value="municipal">Municipal</option>
           </select>
+        </div>
+        <div class="field wide">
+          <label for="cidade">Cidade</label>
+          <select id="cidade"><option value="">Todas</option></select>
+        </div>
+        <div class="field wide">
+          <label for="orgao">Órgão</label>
+          <select id="orgao"><option value="">Todos</option></select>
+        </div>
+        <div class="field wide">
+          <label for="escolaridade">Escolaridade</label>
+          <select id="escolaridade"><option value="">Todas</option></select>
         </div>
       </div>
 
@@ -63,10 +85,18 @@
     </main>
   </div>
 
+  <main id="assinatura" class="sub-view" hidden></main>
+
+  <footer class="foot">
+    <a id="assinar-rodape" class="btn btn-quiet" href="#/assinar">Assinatura por e-mail ou WhatsApp</a>
+    <a id="privacidade-rodape" class="foot-link" href="privacidade.html">Privacidade</a>
+  </footer>
+
   <div class="bar">
     <button type="button" id="filtros-toggle" class="btn btn-primary" aria-expanded="false" aria-controls="filtros">
       Filtros<span id="filtros-ativos" class="badge" hidden></span>
     </button>
+    <a id="assinar-barra" class="btn btn-quiet" href="#/assinar">Receber por e-mail ou WhatsApp</a>
   </div>
 </body>
 </html>

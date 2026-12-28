@@ -1,0 +1,27 @@
+{
+ "generatedAt": "2025-06-15T15:00:00.000Z",
+ "lastSuccessAt": "2025-06-15T15:00:00.000Z",
+ "sources": {
+  "amostra": {
+   "status": "ok",
+   "count": 8
+  }
+ },
+ "sample": true,
+ "banner": "DADOS DE AMOSTRA: os itens abaixo são fictícios e não representam editais reais.",
+ "counts": {
+  "total": 8,
+  "porCarreira": {
+   "administrativa": 1,
+   "juridica": 1,
+   "saude": 1,
+   "policial-seguranca": 1,
+   "outras": 1,
+   "fiscal-tributaria": 1,
+   "educacao-magisterio": 1,
+   "tecnologia-informacao": 1,
+   "engenharia-arquitetura": 1
+  }
+ },
+ "outrasRate": 0.07142857142857142
+}

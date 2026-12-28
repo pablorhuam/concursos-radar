@@ -5,6 +5,12 @@ name: Collect with Kiro headless
 #
 # Order matters: the model (web search over untrusted pages) runs BEFORE any AWS credential exists in the job
 # and with a minimal environment. AWS credentials are configured only afterwards, for the upload and the invoke.
+# Extraction follows the same rule: the edital download is a deterministic script (no model, no secrets), the
+# extraction model gets NO tools and only the Kiro key plus model names, and a failure of either only produces a
+# warning: the ingest still publishes what was collected.
+#
+# Repository variables used (names only): AWS_COLLECT_ROLE_ARN, SITE_URL (public site base URL, used to read the
+# published editais.json so only unprocessed editais are extracted), KIRO_EXTRACT_MODEL, KIRO_EXTRACT_FALLBACK_MODEL.
 on:
   workflow_dispatch:
     inputs:
@@ -29,7 +35,7 @@ jobs:
   collect:
     name: Collect candidates and hand them to the pipeline
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
       - name: Check configuration
         id: gate
@@ -91,6 +97,56 @@ jobs:
             echo "::warning title=headless failed::scripts/headless-collect.sh exited with $rc. The pipeline will keep the previous data."
           fi
 
+      # Deterministic, no model and no secrets in the environment: allowlist, robots.txt, size and time limits.
+      - name: Install poppler-utils when pdftotext is missing
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          command -v pdftotext >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils; }
+
+      - name: Download edital documents as text (no model, no secrets, no AWS credentials)
+        id: fetch
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          mkdir -p out/edital-text out/extractions
+          if printf '%s' "$SITE_URL" | grep -Eq '^https://[A-Za-z0-9.-]+/?$'; then
+            curl -fsSL --max-time 30 --max-filesize 20000000 "${SITE_URL%/}/editais.json" -o out/published-editais.json || echo "::warning title=published editais unavailable::could not read the published editais.json; only new candidates are processed."
+          else
+            echo "::notice title=SITE_URL not set::Repository variable SITE_URL is missing or invalid; already published editais are not reprocessed."
+          fi
+          set +e
+          env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 \
+            node scripts/fetch-edital-text.mjs out/editais.json out out/published-editais.json
+          rc=$?
+          set -e
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning title=edital download failed::scripts/fetch-edital-text.mjs exited with $rc. Publication continues without extraction."
+          fi
+
+      # The extraction model has no tools (--trust-tools= is empty): it reads the text through stdin only.
+      - name: Run headless extraction (no tools, no AWS credentials, minimal environment)
+        id: extract
+        if: steps.gate.outputs.enabled == 'true'
+        timeout-minutes: 50
+        env:
+          KIRO_API_KEY: ${{ secrets.KIRO_API_KEY }}
+          KIRO_EXTRACT_MODEL: ${{ vars.KIRO_EXTRACT_MODEL }}
+          KIRO_EXTRACT_FALLBACK_MODEL: ${{ vars.KIRO_EXTRACT_FALLBACK_MODEL }}
+        run: |
+          set +e
+          env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 KIRO_API_KEY="$KIRO_API_KEY" \
+            KIRO_EXTRACT_MODEL="$KIRO_EXTRACT_MODEL" KIRO_EXTRACT_FALLBACK_MODEL="$KIRO_EXTRACT_FALLBACK_MODEL" KIRO_TIMEOUT_SECS=240 \
+            bash scripts/headless-extract.sh out/edital-text out
+          rc=$?
+          set -e
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          if [ -f out/extract-credits.log ]; then echo "Credits lines: $(wc -l < out/extract-credits.log)"; cat out/extract-credits.log; fi
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning title=extraction failed::scripts/headless-extract.sh exited with $rc. Publication continues without new extractions."
+          fi
+
       - name: Configure AWS credentials (OIDC), after the model has finished
         if: steps.gate.outputs.enabled == 'true'
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
@@ -106,6 +162,15 @@ jobs:
         run: |
           key="inbox/editais-$(date -u +%Y%m%dT%H%M%SZ).json"
           aws s3 cp out/editais.json "s3://$INPUT_BUCKET/$key" --content-type application/json --only-show-errors
+
+      - name: Upload extractions to the inbox
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          INPUT_BUCKET: ${{ inputs.bucket }}
+        run: |
+          mkdir -p out/extractions out/edital-text
+          aws s3 cp out/extractions "s3://$INPUT_BUCKET/inbox/extractions/" --recursive --exclude "*" --include "*.json" --content-type application/json --only-show-errors
+          aws s3 cp out/edital-text "s3://$INPUT_BUCKET/inbox/edital-text/" --recursive --exclude "*" --include "*.txt" --content-type "text/plain; charset=utf-8" --only-show-errors
 
       # aws lambda invoke exits 0 on a function error and on a lock conflict, so the result is checked explicitly.
       - name: Invoke pipeline ingest and fail on Lambda error or lock
