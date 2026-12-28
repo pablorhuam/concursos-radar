@@ -158,8 +158,10 @@ describe("documentation", () => {
     }
     const quotes = rows.map((r) => cell(r, 2).replace(/^"|"$/g, ""));
     for (const d of OWNER_DETAILS) expect(quotes, `no row for the owner detail: ${d}`).toContain(d);
-    // The preview and CI rows stay "não testado" until the publication step runs them.
-    for (const id of ["Q1", "Q3"]) expect(rows.find((r) => cell(r, 1) === id), id).toMatch(/\| não testado \|/);
+    // The CI row stays "não testado" until the orchestrator pushes and a green run exists. The preview row was
+    // exercised against the real public URL (FEAT-007) but real iPhone Safari was not: it is "parcial", never "passou".
+    expect(rows.find((r) => cell(r, 1) === "Q1"), "Q1").toMatch(/\| não testado \|/);
+    expect(rows.find((r) => cell(r, 1) === "Q3"), "Q3").toMatch(/\| parcial \|/);
     // Real extraction and real delivery are never "passou".
     for (const id of ["X16", "G14"]) expect(rows.find((r) => cell(r, 1) === id), id).toMatch(/\| não testado \|/);
   });

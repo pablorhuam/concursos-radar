@@ -83,11 +83,18 @@ test("preview: filters combined with the URL and the five edital fields (with th
   await page.goto("/");
   await expect(page.locator("#lista > li.card").first()).toBeVisible();
   const all = await page.locator("#lista > li.card").count();
+  await page.waitForLoadState("networkidle"); // a navigation mid-load would abort requests and look like a network error
   await page.goto("/?nivel=superior&uf=DF");
   await expect(page.locator("#count")).toContainText(/concurso/);
   const some = await page.locator("#lista > li.card").count();
   expect(some, "filters narrow or keep the list").toBeLessThanOrEqual(all);
-  expect(new URL(page.url()).search).toBe("?nivel=superior&uf=DF");
+  // The app writes its own canonical parameter order; compare the parameters, not their order.
+  expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({ nivel: "superior", uf: "DF" });
+  await page.waitForLoadState("networkidle");
+  await page.reload();
+  await expect(page.locator("#count")).toContainText(/concurso/);
+  expect(Object.fromEntries(new URL(page.url()).searchParams), "filters survive a reload").toEqual({ nivel: "superior", uf: "DF" });
+  await page.waitForLoadState("networkidle");
   await page.goto("/");
   const first = page.locator("#lista > li.card").first();
   for (const rotulo of ["Inscrições", "Prova", "Taxa", "Isenção", "Remuneração"]) {
@@ -129,7 +136,9 @@ test("preview: subscription flow in sandbox through the real /api/* (nothing is 
   await expect(h2).toHaveText("Assinatura cancelada");
 
   // WhatsApp with a fake +1555555xxxx number.
+  await page.waitForLoadState("networkidle");
   await page.goto("/#/assinar");
+  await page.waitForLoadState("networkidle");
   await page.reload();
   await page.locator("#assinatura label", { hasText: /^WhatsApp$/ }).click();
   await page.locator('input[name="contato"]').fill("+15555550123");

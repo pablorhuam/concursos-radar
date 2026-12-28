@@ -168,7 +168,7 @@ Ordem, sem pular passos:
 O preview roda com `SUBSCRIPTION_MODE=sandbox` e envio desligado: o link de confirmação aparece na tela, a mensagem vai para uma caixa de saída falsa e um aviso diz que nenhuma mensagem é enviada. O CDK recusa esse modo em produção.
 
 - Ler a caixa de saída: na própria tela de gerenciamento do preview, ou a rota `GET /api/sandbox/outbox` do site, com o parâmetro `manageToken` na consulta (as 50 mensagens mais novas, contato mascarado, sete dias). Em produção a rota responde 404.
-- Smoke do preview: `PREVIEW_URL=<SiteUrl> npm run test:preview`. Ele se recusa a rodar se `/api/status` não disser `sandbox:true`, usa contatos fictícios (`example.invalid` e `+15555550123`) e nunca toca em endereço real.
+- Smoke do preview: `PREVIEW_URL=<SiteUrl> npm run test:preview`. Ele se recusa a rodar se `/api/status` não disser `sandbox:true`, usa contatos fictícios (`example.invalid` e `+15555550123`) e nunca toca em endereço real. Ele faz quatro inscrições por execução (e-mail e WhatsApp, em dois projetos de navegador) e o limite do site é de cinco inscrições por IP por hora: rodar o smoke duas vezes na mesma hora, ou junto de outro teste manual, devolve 429 ("Muitas tentativas"). Espere a virada da hora; o limite não é afrouxado para teste.
 
 ## 13. Remover um assinante e reprocessar extrações
 
