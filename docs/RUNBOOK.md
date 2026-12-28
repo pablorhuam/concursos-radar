@@ -33,10 +33,11 @@ Antes de rodar qualquer workflow, confira um a um os nomes abaixo contra as conf
 | Secret do Actions | `KIRO_API_KEY` | `collect-headless.yml`, `pr-review.yml` | Chave de API do Kiro. Só o dono cola. |
 | Variável do Actions | `AWS_PREVIEW_ROLE_ARN` | `preview-deploy.yml` | Saída `PreviewDeployRoleArn` de `concursos-radar-github`. |
 | Variável do Actions | `AWS_COLLECT_ROLE_ARN` | `collect-headless.yml` | Saída `CollectRoleArn` de `concursos-radar-github`. |
-| Parâmetro SSM SecureString | `/concursos-radar/prod/github-dispatch-token` | Lambda do pipeline (produção) | Token fino do GitHub limitado a este repositório, com Actions: leitura e escrita. A IaC nunca cria nem guarda o valor. |
-| Parâmetro SSM SecureString (opcional) | `/concursos-radar/preview/github-dispatch-token` | Lambda do pipeline (preview), só se o preview for implantado com `-c headlessDispatch.preview=true` | Mesmo tipo de token. |
+| Variável do Actions | `COLLECT_BUCKET` e `COLLECT_FUNCTION` | `collect-headless.yml` (execução agendada) | Saídas `SiteBucketName` e `PipelineFunctionName` da stack a coletar (hoje a de preview). Não são segredos. |
+| Parâmetro SSM SecureString (opcional, desligado por padrão) | `/concursos-radar/prod/github-dispatch-token` | Lambda do pipeline, só se a stack for implantada com `-c headlessDispatch.prod=true` | Token fino do GitHub limitado a este repositório, com Actions: leitura e escrita. A IaC nunca cria nem guarda o valor. Não é necessário na rota agendada pelo GitHub (seção 6). |
+| Parâmetro SSM SecureString (opcional, desligado por padrão) | `/concursos-radar/preview/github-dispatch-token` | Lambda do pipeline (preview), só se o preview for implantado com `-c headlessDispatch.preview=true` | Mesmo tipo de token. |
 
-A Lambda só tem `ssm:GetParameter` no nome do próprio parâmetro. Sem o parâmetro ou o valor, a fonte headless fica "ignorado" em `meta.json` e a execução segue.
+Com `headlessDispatch` ligado, a Lambda só tem `ssm:GetParameter` no nome do próprio parâmetro. Sem o parâmetro ou o valor, a fonte headless fica "ignorado" em `meta.json` e a execução segue; se o último ingest já gravou um status do headless, a Lambda o preserva em vez de sobrescrever com "ignorado".
 
 Rotação do token de dispatch: crie um token novo com o mesmo escopo, grave-o no parâmetro com `--overwrite`, rode a coleta manual (seção 6) para confirmar e revogue o token antigo no GitHub.
 
@@ -82,7 +83,7 @@ curl -sI <SiteUrl>/app.<hash>.js | grep -i cache-control        # public, max-ag
 
 O nome com hash do JS está no HTML (`<script type="module" src=...>`). O deploy já invalida `/*` depois de publicar as páginas. Para invalidar à mão: `aws cloudfront create-invalidation --distribution-id <id> --paths "/*"`. Como as páginas são `no-cache` e os assets têm hash, o navegador pega o build novo na visita seguinte sem limpar cache; se algo parecer velho, compare o id do `<meta name="build">` com o sha esperado antes de culpar o cache. O smoke faz essa comparação (`EXPECTED_BUILD`, preenchido pelo `preview-deploy.yml` com o sha do commit; local, use `git rev-parse --short HEAD`). Detalhes em `DESIGN.md`, seção "Cache e versionamento do site".
 
-O preview não dispara o workflow headless. A agenda de 6 horas ainda roda a Lambda, mas uma execução sem dados nunca publica: `editais.json` fica byte a byte e `meta.json` mantém `sample=true` e o banner. O CloudFront guarda os dois arquivos de dados por 5 minutos.
+O preview não dispara o workflow headless pela Lambda (a agenda do GitHub, seção 6, faz isso). A agenda de 6 horas ainda roda a Lambda, mas uma execução sem dados nunca publica: `editais.json` fica byte a byte e `meta.json` mantém `sample=true` e o banner. O CloudFront guarda os dois arquivos de dados por 5 minutos.
 
 ## 5. Produção (manual, não roda na CI)
 
@@ -95,9 +96,20 @@ Responsável: o dono do repositório. A CI nunca implanta produção. Esta seç�
 5. Confirme a publicação: abra a saída `SiteUrl`; `curl -sI <SiteUrl>/meta.json` responde 200; o cabeçalho da página mostra "Atualizado em dd/mm hh:mm (horário de Brasília)" depois da primeira execução; a métrica `ConcursosRadar/PublishSuccess` tem um ponto de dados.
 6. Rollback de código: reimplante o commit anterior com o mesmo comando. Rollback de dados: copie um conjunto anterior de volta, `aws s3 cp s3://<bucket>/versions/<timestamp>/editais.json s3://<bucket>/editais.json` e o mesmo para `meta.json`. As cópias versionadas expiram em 30 dias.
 
-## 6. Execução manual da coleta
+## 6. Coleta agendada pelo GitHub e execução manual
 
-1. Aba Actions, workflow "Collect with Kiro headless", Run workflow, preencha `bucket` (saída `SiteBucketName`) e `function` (saída `PipelineFunctionName`) de produção. A role de coleta só confia na branch padrão.
+Decisão "a agenda da coleta headless fica no GitHub" (`DESIGN.md`): o próprio `collect-headless.yml` tem `schedule: cron "17 */6 * * *"` (UTC). O GitHub Actions executa a coleta, grava no inbox pelo OIDC com `AWS_COLLECT_ROLE_ARN` e invoca a Lambda em modo ingest. Nenhum token do GitHub fica na AWS. O EventBridge continua com `rate(6 hours)` para a Lambda ingerir e publicar as fontes determinísticas. Alvo da execução agendada: as variáveis `COLLECT_BUCKET` e `COLLECT_FUNCTION` (a role de coleta aceita as stacks de preview e de produção, só a branch main).
+
+Limitações da rota agendada, e o que fazer:
+
+- O GitHub só dispara `schedule` a partir da branch padrão (`main`) e pode atrasar a execução em horários de pico. Mitigação: o alarme `NoSuccessIn13h` continua medindo a publicação.
+- Em repositório público, o GitHub desativa workflows agendados depois de 60 dias sem atividade no repositório. Mitigação: a aba Actions mostra o aviso; reative com "Enable workflow" ou faça qualquer commit; a execução manual (abaixo) funciona sempre. Conferir a última execução agendada de "Collect with Kiro headless" faz parte da rotina de saúde.
+- Sem `KIRO_API_KEY`, `AWS_COLLECT_ROLE_ARN`, `COLLECT_BUCKET` ou `COLLECT_FUNCTION`, a execução agendada termina verde com o aviso "headless skipped" e não toca nos dados.
+- A rota por token (`headlessDispatch`) continua disponível e não deve ser ligada junto com a agenda, para não duplicar o custo do Kiro; a concorrência do workflow serializa os dois caso isso aconteça.
+
+Execução manual:
+
+1. Aba Actions, workflow "Collect with Kiro headless", Run workflow; preencha `bucket` (saída `SiteBucketName`) e `function` (saída `PipelineFunctionName`) ou deixe em branco para usar `COLLECT_BUCKET` e `COLLECT_FUNCTION`. A role de coleta só confia na branch padrão.
 2. Sem `KIRO_API_KEY`, sem a variável ou com entradas inválidas, o workflow termina verde com o aviso "headless skipped" e não toca nos dados.
 3. Em caso de sucesso, os candidatos vão para `inbox/editais-<hora utc>.json` e a Lambda é invocada com `{"mode":"ingest"}`. Se o Kiro falhar, a Lambda é invocada com `{"mode":"ingest","headlessError":"..."}` e os dados anteriores permanecem.
 
@@ -134,6 +146,7 @@ Variáveis do Actions (não são segredos). Conferir um a um contra as configura
 
 | Variável | Usada por | Valor |
 |---|---|---|
+| `COLLECT_BUCKET`, `COLLECT_FUNCTION` | `collect-headless.yml` | Alvo da execução agendada (seção 6): saídas `SiteBucketName` e `PipelineFunctionName` da stack. Validados por regex antes de qualquer uso |
 | `SITE_URL` | `collect-headless.yml` | URL pública do site (saída `SiteUrl`), para o workflow ler o `editais.json` publicado e extrair só o que falta. Sem ela, só os candidatos novos são processados |
 | `KIRO_EXTRACT_MODEL` | `collect-headless.yml`, `scripts/headless-extract.sh` | Id do modelo da extração. Padrão do script: `claude-opus-5.5` |
 | `KIRO_EXTRACT_FALLBACK_MODEL` | os mesmos | Modelo de reserva. Padrão: `claude-sonnet-5.5` |

@@ -291,6 +291,41 @@ describe("headless fallback end to end (fake kiro-cli -> script -> inbox -> pipe
     expect(m.sources["headless"]?.erro).toContain("token");
   });
 
+  it("collect mode without a dispatch token keeps the headless status the last ingest reported (GitHub schedules the collection)", async () => {
+    const objects = new MemoryObjectStore();
+    const items = new MemoryItemStore();
+    objects.seed(
+      META_KEY,
+      JSON.stringify({
+        generatedAt: "2025-06-15T09:00:00Z",
+        lastSuccessAt: "2025-06-15T09:00:00Z",
+        sources: { headless: { status: "ok", count: 7 } },
+        sample: false,
+        counts: { total: 0, porCarreira: {} },
+        outrasRate: 0,
+      }),
+    );
+    const e = makeEdital({ fonte: "dou", inscricoesAte: "2025-07-01" });
+    const collectors = [{ fonte: "dou" as const, collect: async () => [{ ...e, id: editalId(e) }] }];
+    const noToken = () =>
+      dispatchHeadlessWorkflow({ tokenParamName: "/p", repository: "pablorhuam/concursos-radar", secrets: { getSecret: async () => null }, fetchImpl: () => { throw new Error("no token, no call"); } });
+    await runPipeline({ mode: "collect" }, pipelineDeps(objects, items, { collectors, dispatch: noToken }));
+    expect(metaSchema.parse(JSON.parse(objects.text(META_KEY) ?? "")).sources["headless"]).toEqual({ status: "ok", count: 7 });
+
+    // Not configured at all (no dispatch dependency) behaves the same.
+    await runPipeline({ mode: "collect" }, pipelineDeps(objects, items, { collectors }));
+    expect(metaSchema.parse(JSON.parse(objects.text(META_KEY) ?? "")).sources["headless"]).toEqual({ status: "ok", count: 7 });
+  });
+
+  it("collect mode with a failing dispatch still reports the error over a previous ok", async () => {
+    const objects = new MemoryObjectStore();
+    const items = new MemoryItemStore();
+    objects.seed(META_KEY, JSON.stringify({ generatedAt: "2025-06-15T09:00:00Z", lastSuccessAt: "2025-06-15T09:00:00Z", sources: { headless: { status: "ok", count: 7 } }, sample: false, counts: { total: 0, porCarreira: {} }, outrasRate: 0 }));
+    const e = makeEdital({ fonte: "dou", inscricoesAte: "2025-07-01" });
+    await runPipeline({ mode: "collect" }, pipelineDeps(objects, items, { collectors: [{ fonte: "dou", collect: async () => [{ ...e, id: editalId(e) }] }], dispatch: async () => ({ status: "failed", reason: "GitHub respondeu HTTP 401" }) }));
+    expect(metaSchema.parse(JSON.parse(objects.text(META_KEY) ?? "")).sources["headless"]?.status).toBe("erro");
+  });
+
   it("classify inbox: cargos without a rule match are assigned by the closed list and invalid ids fall back to outras", async () => {
     const objects = new MemoryObjectStore();
     const items = new MemoryItemStore();

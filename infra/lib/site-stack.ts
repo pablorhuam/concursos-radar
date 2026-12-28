@@ -70,7 +70,10 @@ export interface SiteStackProps extends StackProps {
   webAssetPath: string;
   /** E-mail for alarm and budget notifications. Without it, the topic exists but has no subscriber. */
   alertEmail?: string;
-  /** Let the pipeline dispatch the Kiro headless GitHub workflow. Default: prod only. */
+  /**
+   * Let the pipeline dispatch the Kiro headless GitHub workflow through the GitHub API (needs the owner's token in SSM).
+   * Default: off in every stage, because collect-headless.yml schedules itself (cron) and needs no token in AWS.
+   */
   headlessDispatch?: boolean;
   /** Optional authorized DOU endpoint, must contain {day}. Off by default (robots.txt disallows the public site). */
   douUrlTemplate?: string;
@@ -346,7 +349,7 @@ export class SiteStack extends Stack {
     pages.node.addDependency(hashed, icons);
 
     // ---------- Pipeline ----------
-    const dispatch = props.headlessDispatch ?? isProd;
+    const dispatch = props.headlessDispatch === true;
     const logGroup = new logs.LogGroup(this, "PipelineLogs", {
       retention: logs.RetentionDays.TWO_WEEKS,
       removalPolicy: RemovalPolicy.DESTROY,

@@ -21,7 +21,8 @@ Somente nomes, nunca valores.
 | `KIRO_API_KEY` | Secret do GitHub Actions | Autenticar o `kiro-cli` headless e a revisão de PR |
 | `AWS_PREVIEW_ROLE_ARN` | Variável do GitHub Actions | Role do deploy de preview |
 | `AWS_COLLECT_ROLE_ARN` | Variável do GitHub Actions | Role da coleta |
-| `/concursos-radar/prod/github-dispatch-token` | Parâmetro SSM SecureString | Token fino de dispatch lido pela Lambda; a IaC nunca cria nem guarda o valor |
+| `COLLECT_BUCKET`, `COLLECT_FUNCTION` | Variáveis do GitHub Actions (não são segredos) | Alvo da coleta agendada; validados por regex antes de uso |
+| `/concursos-radar/prod/github-dispatch-token` | Parâmetro SSM SecureString, opcional e desligado por padrão | Token fino de dispatch lido pela Lambda só com `headlessDispatch`; a IaC nunca cria nem guarda o valor |
 | `/concursos-radar/prod/subscriptions-pepper` | Parâmetro SSM SecureString, criado pelo dono | Segredo (32 caracteres aleatórios ou mais) para HMAC de contatos e tokens de gestão; obrigatório em produção |
 | `/concursos-radar/<stage>/whatsapp-token` | Parâmetro SSM SecureString, criado pelo dono | Token da API do WhatsApp; só lido com o envio ligado |
 | `/concursos-radar/<stage>/site-url` | Parâmetro SSM String, criado pela stack | URL pública do site (não é segredo) |
@@ -43,7 +44,8 @@ O repositório não contém id de conta, ARN com conta ou token. `npm run scan:s
 | Fontes do DOU | O robots.txt é respeitado antes de cada requisição; coletor desligado por padrão |
 | Cabeçalhos do CloudFront | CSP `default-src 'self'`, HSTS, nosniff, referrer `no-referrer`, `frame-ancestors 'none'` |
 | Links para editais | Só https em domínios da allowlist, `rel` seguro |
-| Dispatch para o GitHub | Token por nome de parâmetro SSM, permissão de leitura só nesse nome |
+| Dispatch para o GitHub | Desligado por padrão. Se ligado: token por nome de parâmetro SSM, permissão de leitura só nesse nome |
+| Agenda da coleta (`schedule`) | Só a branch padrão; a role OIDC de coleta confia só em `refs/heads/main`; entradas do alvo validadas por regex antes de irem para o ambiente dos passos |
 
 ## Assinatura e extração: ameaças e mitigações
 

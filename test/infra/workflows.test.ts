@@ -61,16 +61,22 @@ describe("workflows", () => {
     expect(smoke.env?.["EXPECTED_BUILD"]).toBe("${{ env.BUILD_ID }}");
   });
 
-  it("collect-headless is dispatch-only, runs the script through bash and skips without KIRO_API_KEY", () => {
+  it("collect-headless schedules itself every 6 hours (no dispatch token needed), keeps manual dispatch, runs the script through bash and skips without KIRO_API_KEY", () => {
     const w = load("collect-headless.yml");
-    expect(Object.keys(w["on"])).toEqual(["workflow_dispatch"]);
+    expect(Object.keys(w["on"]).sort()).toEqual(["schedule", "workflow_dispatch"]);
+    expect(w["on"]["schedule"]).toEqual([{ cron: "17 */6 * * *" }]);
+    // Target comes from dispatch inputs, else from variables; only validated values leave the gate step.
+    const gate = steps("collect-headless.yml", "collect")[0]!;
+    expect(gate.env?.["INPUT_BUCKET"]).toBe("${{ inputs.bucket || vars.COLLECT_BUCKET }}");
+    expect(gate.env?.["INPUT_FUNCTION"]).toBe("${{ inputs.function || vars.COLLECT_FUNCTION }}");
+    expect(raw("collect-headless.yml")).not.toMatch(/\$\{\{\s*inputs\.(bucket|function)\s*\}\}/);
+    expect(raw("collect-headless.yml")).toContain("steps.gate.outputs.bucket");
     const text = raw("collect-headless.yml");
     expect(text).toContain("bash scripts/headless-collect.sh collect");
     expect(text).toContain("secrets.KIRO_API_KEY");
     expect(text).toContain("vars.AWS_COLLECT_ROLE_ARN");
     expect(text).toContain("headless skipped");
     expect(text).not.toContain("--trust-all-tools");
-    expect(text).not.toMatch(/^\s*schedule:/m);
     // The skip happens before any AWS or Kiro step, so data is never touched without the key.
     expect(text.indexOf("headless skipped")).toBeLessThan(text.indexOf("configure-aws-credentials"));
     expect(text.indexOf("headless skipped")).toBeLessThan(text.indexOf("Install Kiro CLI"));

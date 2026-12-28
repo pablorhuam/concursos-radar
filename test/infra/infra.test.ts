@@ -126,21 +126,22 @@ describe.each(["preview", "prod"] as const)("site stack (%s)", (stage) => {
 });
 
 describe("stage differences and options", () => {
-  it("preview does not dispatch the headless workflow; prod reads the token by parameter NAME only", () => {
+  it("no stage dispatches the headless workflow by default (no GitHub token in AWS); opting in reads the token by parameter NAME only", () => {
     const env = (t: ReturnType<typeof siteTemplate>, stage: string): Record<string, string> => {
       const fn = Object.values(t.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === `concursos-radar-${stage}-pipeline`);
       return fn?.Properties.Environment.Variables;
     };
-    const preview = siteTemplate("preview");
-    const prod = siteTemplate("prod");
-    expect(env(preview, "preview")["GITHUB_REPOSITORY"]).toBeUndefined();
-    expect(env(preview, "preview")["HEADLESS_TOKEN_PARAM"]).toBeUndefined();
-    expect(env(prod, "prod")["GITHUB_REPOSITORY"]).toBe("pablorhuam/concursos-radar");
-    expect(env(prod, "prod")["HEADLESS_TOKEN_PARAM"]).toBe("/concursos-radar/prod/github-dispatch-token");
-
     const ssmStatements = (t: ReturnType<typeof siteTemplate>) =>
       Object.values(t.findResources("AWS::IAM::Policy")).filter((p) => JSON.stringify(p.Properties.Roles).includes("PipelineServiceRole")).flatMap((p) => p.Properties.PolicyDocument.Statement as { Action: string | string[]; Resource: unknown }[]).filter((s) => JSON.stringify(s.Action).includes("ssm:"));
-    expect(ssmStatements(preview)).toHaveLength(0);
+    for (const stage of ["preview", "prod"] as const) {
+      const t = siteTemplate(stage);
+      expect(env(t, stage)["GITHUB_REPOSITORY"], stage).toBeUndefined();
+      expect(env(t, stage)["HEADLESS_TOKEN_PARAM"], stage).toBeUndefined();
+      expect(ssmStatements(t), stage).toHaveLength(0);
+    }
+    const prod = siteTemplate("prod", { headlessDispatch: true });
+    expect(env(prod, "prod")["GITHUB_REPOSITORY"]).toBe("pablorhuam/concursos-radar");
+    expect(env(prod, "prod")["HEADLESS_TOKEN_PARAM"]).toBe("/concursos-radar/prod/github-dispatch-token");
     const prodSsm = ssmStatements(prod);
     expect(prodSsm).toHaveLength(1);
     expect(prodSsm[0]?.Action).toBe("ssm:GetParameter");
@@ -219,14 +220,20 @@ describe("github stack", () => {
     expect(sub("concursos-radar-github-collect")).toEqual(["repo:pablorhuam/concursos-radar:ref:refs/heads/main"]);
   });
 
-  it("collect role can only put inbox objects and invoke the prod pipeline function", () => {
+  it("collect role can only put inbox objects and invoke the pipeline function, of the prod and preview stages", () => {
     const t = githubTemplate();
     const policies = Object.values(t.findResources("AWS::IAM::Policy"));
     const collect = policies.find((p) => JSON.stringify(p.Properties.Roles).includes("CollectRole"));
     const statements = collect?.Properties.PolicyDocument.Statement as { Action: string; Resource: unknown }[];
     expect(statements.map((s) => s.Action).sort()).toEqual(["lambda:InvokeFunction", "s3:PutObject"]);
-    expect(JSON.stringify(statements.find((s) => s.Action === "s3:PutObject")?.Resource)).toContain("concursos-radar-prod-*/inbox/*");
-    expect(JSON.stringify(statements.find((s) => s.Action === "lambda:InvokeFunction")?.Resource)).toContain("function:concursos-radar-prod-pipeline");
+    const put = JSON.stringify(statements.find((s) => s.Action === "s3:PutObject")?.Resource);
+    const invoke = JSON.stringify(statements.find((s) => s.Action === "lambda:InvokeFunction")?.Resource);
+    for (const stage of ["prod", "preview"]) {
+      expect(put).toContain(`concursos-radar-${stage}-*/inbox/*`);
+      expect(invoke).toContain(`function:concursos-radar-${stage}-pipeline`);
+    }
+    expect(put.match(/inbox\/\*/g)).toHaveLength(2);
+    expect((statements.find((s) => s.Action === "lambda:InvokeFunction")?.Resource as unknown[]).length).toBe(2);
   });
 
   it("no policy grants Resource * or an admin action", () => {

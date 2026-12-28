@@ -351,10 +351,13 @@ async function runUnlocked(event: PipelineEvent, deps: PipelineDeps): Promise<Pi
       } catch (err) {
         d = { status: "failed", reason: errMessage(err) };
       }
-      if (d.status === "skipped") extraStatus[HEADLESS_FONTE] = { status: "ignorado", count: 0, erro: d.reason.slice(0, 300) };
-      else if (d.status === "failed") extraStatus[HEADLESS_FONTE] = { status: "erro", count: 0, erro: d.reason.slice(0, 300) };
+      // skipped: no dispatch token. GitHub's own schedule runs the collection, so the status its last ingest reported
+      // stays; a status is only written when none exists yet.
+      if (d.status === "skipped" && !prevMeta?.sources[HEADLESS_FONTE]) {
+        extraStatus[HEADLESS_FONTE] = { status: "ignorado", count: 0, erro: d.reason.slice(0, 300) };
+      } else if (d.status === "failed") extraStatus[HEADLESS_FONTE] = { status: "erro", count: 0, erro: d.reason.slice(0, 300) };
       // dispatched: the previous headless status stays until the ingest run reports.
-    } else {
+    } else if (!prevMeta?.sources[HEADLESS_FONTE]) {
       extraStatus[HEADLESS_FONTE] = { status: "ignorado", count: 0, erro: "headless nao configurado" };
     }
   } else {

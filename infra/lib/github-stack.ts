@@ -78,7 +78,8 @@ export class GithubStack extends Stack {
       }),
     );
 
-    // Headless collection role: only the default branch, only the inbox and the pipeline function.
+    // Headless collection role: only the default branch, only the inbox and the pipeline function, of the two stages
+    // (preview is where real collection runs until the owner deploys production).
     const collectRole = new iam.Role(this, "CollectRole", {
       roleName: `${PROJECT}-github-collect`,
       assumedBy: trust([`repo:${REPOSITORY}:ref:refs/heads/main`]),
@@ -87,13 +88,13 @@ export class GithubStack extends Stack {
     collectRole.addToPolicy(
       new iam.PolicyStatement({
         actions: ["s3:PutObject"],
-        resources: [`arn:${this.partition}:s3:::${prod.stack}-*/inbox/*`],
+        resources: [prod, preview].map((n) => `arn:${this.partition}:s3:::${n.stack}-*/inbox/*`),
       }),
     );
     collectRole.addToPolicy(
       new iam.PolicyStatement({
         actions: ["lambda:InvokeFunction"],
-        resources: [this.formatArn({ service: "lambda", resource: "function", resourceName: prod.function, arnFormat: ArnFormat.COLON_RESOURCE_NAME })],
+        resources: [prod, preview].map((n) => this.formatArn({ service: "lambda", resource: "function", resourceName: n.function, arnFormat: ArnFormat.COLON_RESOURCE_NAME })),
       }),
     );
 
